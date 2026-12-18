@@ -26,6 +26,10 @@ pub const MAX_BATCH_SIZE: u32 = 20;
 /// starts being emitted on registration.
 pub const CAPACITY_WARN_PERCENT: u32 = 80;
 
+/// Percentage of [`MAX_WATCHERS`] at which a `("watcher", "capacity_critical")`
+/// event is emitted on registration, allowing automated escalation (#591).
+pub const CAPACITY_CRITICAL_PERCENT: u32 = 90;
+
 /// Maximum byte length of a watcher label.
 pub const MAX_LABEL_BYTES: u32 = 64;
 
@@ -805,6 +809,32 @@ impl WatcherRegistry {
             .instance()
             .get(&DataKey::Admins)
             .unwrap_or_else(|| vec![env])
+    }
+
+    /// Emit capacity warning events when the watcher count crosses the 80% or
+    /// 90% thresholds (#591).
+    ///
+    /// Called after every registration that increases the count. Emits:
+    /// - `("watcher", "capacity")` with data `(count, MAX_WATCHERS)` at ≥ 80 %.
+    /// - `("watcher", "capacity_critical")` with data `(count, MAX_WATCHERS)`
+    ///   at ≥ 90 %, allowing automated escalation distinct from the warning.
+    fn maybe_emit_capacity(env: &Env) {
+        let count = storage::load_watcher_count(env);
+        let warn_threshold = MAX_WATCHERS * CAPACITY_WARN_PERCENT / 100;
+        let critical_threshold = MAX_WATCHERS * CAPACITY_CRITICAL_PERCENT / 100;
+
+        if count >= warn_threshold {
+            env.events().publish(
+                (symbol_short!("watcher"), symbol_short!("capacity")),
+                (count, MAX_WATCHERS),
+            );
+        }
+        if count >= critical_threshold {
+            env.events().publish(
+                (symbol_short!("watcher"), soroban_sdk::Symbol::new(env, "capacity_critical")),
+                (count, MAX_WATCHERS),
+            );
+        }
     }
 }
 

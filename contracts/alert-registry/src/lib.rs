@@ -1900,6 +1900,126 @@ impl AlertRegistry {
         }
     }
 
+    /// Return the live alert count for each address in `owners` in a single
+    /// call, avoiding N+1 round-trips for admin dashboards (#590).
+    ///
+    /// Each entry in the returned vec corresponds to the same-index entry in
+    /// `owners`. An owner with no registered alerts produces a count of `0`.
+    /// Expired and removed alerts are not counted.
+    ///
+    /// Read-only, no auth required.
+    ///
+    /// # Returns
+    /// `Vec<(Address, u32)>` — one `(owner, count)` pair per input address,
+    /// in the same order as `owners`.
+    #[must_use]
+    pub fn get_per_owner_alert_counts(env: Env, owners: Vec<Address>) -> Vec<(Address, u32)> {
+        let mut out: Vec<(Address, u32)> = Vec::new(&env);
+        for i in 0..owners.len() {
+            let owner = owners.get(i).unwrap();
+            let ids = Self::owner_index(&env, &owner);
+            let mut live: u32 = 0;
+            for j in 0..ids.len() {
+                let id = ids.get(j).unwrap();
+                if env.storage().persistent().has(&DataKey::Alert(id)) {
+                    live += 1;
+                }
+            }
+            out.push_back((owner, live));
+        }
+        out
+    }
+
+    /// Atomically rotate the admin key: add `new_admin` and remove `caller`
+    /// in a single transaction (#592).
+    ///
+    /// This closes the window that exists when performing the rotation as two
+    /// separate transactions (`add_admin` then `remove_admin`), during which
+    /// both the old and new keys are admins simultaneously.
+    ///
+    /// # Rules
+    /// - `caller` must be an existing admin.
+    /// - `new_admin` must not already be an admin
+    ///   ([`ContractError::AlreadyAdmin`]).
+    /// - After rotation at least one admin must remain; because `caller` is
+    ///   removed and `new_admin` is added the set size stays the same, so this
+    ///   can never violate the "last admin" invariant unless both addresses are
+    ///   the same (which is blocked by the `AlreadyAdmin` check).
+    ///
+    /// # Auth
+    /// Requires a valid Stellar auth signature from `caller`.
+    ///
+    /// # Events
+    /// Emits `("admin", "rotate")` with data `(caller, new_admin)`.
+    pub fn rotate_admin_key(
+        env: Env,
+        caller: Address,
+        new_admin: Address,
+    ) -> Result<(), ContractError> {
+        caller.require_auth();
+        Self::assert_admin(&env, &caller)?;
+
+        let admins = Self::load_admins(&env).ok_or(ContractError::NotInitialized)?;
+
+        // Reject if new_admin is already in the set.
+        if admins.contains(&new_admin) {
+            return Err(ContractError::AlreadyAdmin);
+        }
+
+        // Build the updated set: replace caller with new_admin atomically.
+        let mut updated: Vec<Address> = vec![&env];
+        for a in admins.iter() {
+            if a != caller {
+                updated.push_back(a);
+            }
+        }
+        updated.push_back(new_admin.clone());
+
+        Self::set_admins(&env, &updated);
+        env.events().publish(
+            (symbol_short!("admin"), symbol_short!("rotate")),
+            (caller, new_admin),
+        );
+        Ok(())
+    }
+
+    /// Export every alert config registered for `target_contract` in one call,
+    /// without pagination (admin only) (#593).
+    ///
+    /// Intended for migration and backup scripts that need a complete snapshot
+    /// without the state management overhead of multiple paginated requests.
+    ///
+    /// # Auth
+    /// Requires a valid Stellar auth signature from `admin`, who must be in the
+    /// admin set.
+    ///
+    /// # Returns
+    /// `Vec<AlertConfig>` — all live (non-expired) alert configs watching
+    /// `target_contract`. Expired or removed entries are silently omitted.
+    ///
+    /// # Events
+    /// Emits `("alert", "snapshot")` with data `(admin, target_contract, count)`
+    /// so the export is auditable on-chain.
+    pub fn export_alert_snapshot(
+        env: Env,
+        admin: Address,
+        target_contract: Address,
+    ) -> Result<Vec<AlertConfig>, ContractError> {
+        admin.require_auth();
+        Self::assert_admin(&env, &admin)?;
+
+        let ids = Self::contract_index(&env, &target_contract);
+        let configs = Self::configs_for_ids(&env, &ids);
+        let count = configs.len();
+
+        env.events().publish(
+            (symbol_short!("alert"), symbol_short!("snapshot")),
+            (admin, target_contract, count),
+        );
+
+        Ok(configs)
+    }
+
     // ── Internal helpers ─────────────────────────────────────────────────────
 
     /// Reject mutating calls while the contract is paused.
