@@ -32,9 +32,6 @@ pub const MAX_LABEL_BYTES: u32 = 64;
 /// Maximum page size for paginated watcher reads.
 pub const MAX_PAGE_LIMIT: u32 = 50;
 
-/// Maximum page size accepted by `get_all_watchers_paginated`.
-pub const MAX_PAGE_LIMIT: u32 = 100;
-
 // ── Errors ────────────────────────────────────────────────────────────────────
 
 #[contracterror]
@@ -52,6 +49,9 @@ pub enum ContractError {
     WatcherLimitExceeded = 6,
     /// Returned when a batch operation exceeds [`MAX_BATCH_SIZE`] entries.
     BatchTooLarge = 7,
+    /// Returned by `transfer_admin` when more than one admin exists in the set.
+    /// Use `add_admin` + `remove_admin` to rotate individual members instead.
+    MultipleAdminsExist = 8,
 }
 
 // ── Storage keys ─────────────────────────────────────────────────────────────
@@ -243,7 +243,7 @@ impl WatcherRegistry {
         admin: Address,
         watcher: Address,
     ) -> Result<(), ContractError> {
-        Self::register_watcher_inner(env, admin, watcher, expires_at, None)
+        Self::register_watcher_inner(env, admin, watcher, None, None)
     }
 
     /// Register a watcher with an optional human-readable `label`.
@@ -266,7 +266,7 @@ impl WatcherRegistry {
         admin: Address,
         watcher: Address,
         expires_at: Option<u64>,
-        label: Option<String>,
+        label: Option<soroban_sdk::String>,
     ) -> Result<(), ContractError> {
         admin.require_auth();
         guards::assert_admin(&env, &admin)?;
@@ -278,7 +278,6 @@ impl WatcherRegistry {
                 return Ok(()); // already registered, idempotent
             }
         }
-        let mut watchers = Self::load_watchers(&env);
         if watchers.len() >= MAX_WATCHERS {
             return Err(ContractError::WatcherLimitExceeded);
         }
@@ -653,11 +652,8 @@ impl WatcherRegistry {
         env.storage().instance().set(&DataKey::Watchers, &empty);
         Self::extend_instance_ttl(&env);
 
-        // Reset the count to zero
+        // Reset the count to zero using the canonical key
         env.storage().instance().set(&DataKey::WatcherCount, &0u32);
-        env.storage()
-            .instance()
-            .set(&symbol_short!("W_CNT"), &0u32);
 
         Ok(())
     }
@@ -746,28 +742,10 @@ impl WatcherRegistry {
     }
 
     fn increment_watcher_count(env: &Env) {
-        let count: u32 = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("W_CNT"))
-            .unwrap_or(0u32);
-        env.storage()
-            .instance()
-            .set(&symbol_short!("W_CNT"), &(count + 1));
         storage::increment_watcher_count(env);
     }
 
     fn decrement_watcher_count(env: &Env) {
-        let count: u32 = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("W_CNT"))
-            .unwrap_or(0u32);
-        if count > 0 {
-            env.storage()
-                .instance()
-                .set(&symbol_short!("W_CNT"), &(count - 1));
-        }
         storage::decrement_watcher_count(env);
     }
 

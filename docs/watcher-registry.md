@@ -41,7 +41,7 @@ The set is capped at `MAX_WATCHERS` (100). A registration that would exceed the 
 
 **Returns:** nothing
 
-**Errors:** `Unauthorized` if `admin` is not an admin; `MultipleAdminsExist` (6) if more than one admin exists.
+**Errors:** `Unauthorized` if `admin` is not an admin; `MultipleAdminsExist` (8) if more than one admin exists. Use `add_admin` + `remove_admin` to rotate individual members of a multi-admin set.
 
 **Decision (#236):** `transfer_admin` is only allowed when exactly one admin exists, so no admin is ever dropped silently. With several admins, rotate using `add_admin` + `remove_admin` (each emits an auditable event).
 
