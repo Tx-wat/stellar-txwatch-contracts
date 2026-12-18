@@ -817,6 +817,9 @@ mod watcher_tests;
 mod batch_remove_tests;
 
 #[cfg(test)]
+mod self_remove_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use soroban_sdk::{testutils::Address as _, testutils::Events as _, Env, FromVal, IntoVal, Val};

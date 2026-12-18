@@ -24,10 +24,16 @@ mod validation_tests;
 mod ttl_expiry_tests;
 
 #[cfg(test)]
+mod ttl_update_tests;
+
+#[cfg(test)]
 mod upgrade_roundtrip_tests;
 
 #[cfg(test)]
 mod count_consistency_tests;
+
+#[cfg(test)]
+mod stress_count_tests;
 
 #[cfg(test)]
 mod contract_alert_count_tests;
@@ -52,6 +58,9 @@ mod event_assert_tests;
 
 #[cfg(test)]
 mod pagination_boundary_tests;
+
+#[cfg(test)]
+mod paginated_last_page_tests;
 
 #[cfg(test)]
 mod delegation_tests;
