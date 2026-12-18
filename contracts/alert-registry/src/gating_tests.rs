@@ -93,7 +93,7 @@ fn removing_a_watcher_mid_test_revokes_read_access() {
 fn gate_set_blocks_stranger_on_active_alerts_for_contract() {
     let (env, alert, watcher, admin) = setup();
     let watcher_addr = Address::generate(&env);
-    watcher.register_watcher(&admin, &watcher_addr, &None);
+    watcher.register_watcher(&admin, &watcher_addr, &None, &None);
     alert.set_watcher_registry(&admin, &watcher.address);
 
     let stranger = Address::generate(&env);
@@ -141,7 +141,7 @@ fn gate_set_blocks_stranger_on_alert_id_queries() {
 fn gate_set_allows_registered_watcher_on_alert_id_queries() {
     let (env, alert, watcher, admin) = setup();
     let watcher_addr = Address::generate(&env);
-    watcher.register_watcher(&admin, &watcher_addr, &None);
+    watcher.register_watcher(&admin, &watcher_addr, &None, &None);
     alert.set_watcher_registry(&admin, &watcher.address);
 
     let target = Address::generate(&env);

@@ -23,9 +23,9 @@ Current WASM sizes (reference). A change counts as **significant** when a contra
 | Contract | WASM binary | Budget |
 |---|---|---|
 | Alert Registry | `alert_registry.wasm` — 69,464 bytes (67.8 KB) | 200 KB |
-| Watcher Registry | `watcher_registry.wasm` — not measured: the crate does not compile on `main` (see note) | 200 KB |
+| Watcher Registry | `watcher_registry.wasm` — not yet measured on this branch (see note) | 200 KB |
 
-> **Note:** Sizes were measured with `cargo build --release --target wasm32-unknown-unknown -p alert-registry` on Rust 1.88.0. The watcher-registry build currently fails in `contracts/watcher-registry/src/lib.rs` (`register_watcher` references `label`, `watchers`, and `String` without defining them). Update this table once that builds.
+> **Note:** Sizes were measured with `cargo build --release --target wasm32-unknown-unknown -p alert-registry` on Rust 1.88.0. The watcher-registry crate no longer fails to compile: the duplicated error/key/record definitions in `lib.rs`, `types.rs` and `storage.rs` were unified, and the missing `register_watcher` / `renew_watcher` / pagination / pause entrypoints were implemented. The binary size has not been measured in this change — run `cargo build --release --target wasm32-unknown-unknown -p watcher-registry`, read the size from `target/wasm32-unknown-unknown/release/watcher_registry.wasm`, and update this row in the same PR that lands the build fix.
 
 To check sizes locally after building:
 

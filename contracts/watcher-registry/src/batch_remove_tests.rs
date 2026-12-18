@@ -30,7 +30,7 @@ fn register_many(
     let mut out = Vec::new(env);
     for _ in 0..n {
         let w = Address::generate(env);
-        client.register_watcher(admin, &w);
+        client.register_watcher(admin, &w, &None, &None);
         out.push_back(w);
     }
     out

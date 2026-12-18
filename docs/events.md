@@ -226,6 +226,10 @@ Emitted when the admin changes the watcher registry address used for read gating
 
 ## WatcherRegistry
 
+The full entrypoint/error/event reference lives in
+[`watcher-registry.md`](./watcher-registry.md#events); this section keeps the
+per-event indexing details.
+
 ### `watcher.register`
 
 Emitted when a new watcher address is authorised.
@@ -236,7 +240,7 @@ Emitted when a new watcher address is authorised.
 | Topic 1 | `Symbol("register")` |
 | Data | `(watcher: Address)` |
 
-**Status:** ✅ implemented (`register_watcher`)
+**Status:** ✅ implemented (`register_watcher`, `batch_register_watchers`)
 
 ---
 
@@ -250,13 +254,55 @@ Emitted when a watcher address is de-authorised.
 | Topic 1 | `Symbol("remove")` |
 | Data | `(watcher: Address)` |
 
-**Status:** ✅ implemented (`remove_watcher`, `clear_all_watchers`)
+**Status:** ✅ implemented (`remove_watcher`, `batch_remove_watchers`, `replace_watcher`, `clear_all_watchers`)
 
 > Dependent systems (e.g. `AlertRegistry` watcher-gating, off-chain trust
 > stores) **must** subscribe to this event to revoke trust immediately when a
 > watcher is deauthorized.  The event is only emitted when the watcher was
 > actually present in the registry — removing an unregistered address is a
 > silent no-op.
+
+---
+
+### `watcher.replace`
+
+Emitted when a watcher address is rotated for a new one in a single transaction.
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("watcher")` |
+| Topic 1 | `Symbol("replace")` |
+| Data | `(old_watcher: Address, new_watcher: Address)` |
+
+**Status:** ✅ implemented (`replace_watcher`)
+
+---
+
+### `watcher.renew`
+
+Emitted when a watcher's expiry is set or cleared.
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("watcher")` |
+| Topic 1 | `Symbol("renew")` |
+| Data | `(watcher: Address, new_expiry: Option<u64>)` |
+
+**Status:** ✅ implemented (`renew_watcher`)
+
+---
+
+### `watcher.capacity`
+
+Emitted on registration once the watcher set reaches 80% of `MAX_WATCHERS`.
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("watcher")` |
+| Topic 1 | `Symbol("capacity")` |
+| Data | `(count: u32, max: u32)` |
+
+**Status:** ✅ implemented (`register_watcher`, `batch_register_watchers`)
 
 ---
 
@@ -270,7 +316,22 @@ Emitted when the watcher registry admin is first initialised.
 | Topic 1 | `Symbol("init")` |
 | Data | `(admin: Address)` |
 
-**Status:** 🔲 planned (`initialize`)
+**Status:** ✅ implemented (`initialize`)
+
+---
+
+### `admin.add` / `admin.remove`
+
+Emitted when the multi-admin set changes.
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("admin")` |
+| Topic 1 | `Symbol("add")` / `Symbol("remove")` |
+| Data | `(caller: Address, target: Address)` |
+
+**Status:** ✅ implemented (`add_admin`, `remove_admin`). A successful self-removal
+additionally emits `("admin", "self_remove")` with data `(caller: Address)`.
 
 ---
 
@@ -284,7 +345,21 @@ Emitted when the watcher registry admin role is transferred.
 | Topic 1 | `Symbol("transfer")` |
 | Data | `(old_admin: Address, new_admin: Address)` |
 
-**Status:** 🔲 planned (`transfer_admin`)
+**Status:** ✅ implemented (`transfer_admin`)
+
+---
+
+### `admin.pause` / `admin.unpause`
+
+Emitted when the circuit breaker toggles. Idempotent repeats emit nothing (#446).
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("admin")` |
+| Topic 1 | `Symbol("pause")` / `Symbol("unpause")` |
+| Data | `(admin: Address)` |
+
+**Status:** ✅ implemented (`set_paused`)
 
 ---
 

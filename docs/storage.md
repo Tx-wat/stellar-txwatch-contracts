@@ -58,30 +58,39 @@ The `NEXT_ID` instance key has no explicit TTL management — its lifetime is ti
 
 ## WatcherRegistry
 
-Source: `contracts/watcher-registry/src/lib.rs`
+Source of truth for keys: `contracts/watcher-registry/src/types.rs` (`DataKey`). Reads and writes
+go through `contracts/watcher-registry/src/storage.rs`.
 
 ### Storage Keys
 | Key | Tier | Value Type | Description |
 |---|---|---|---|
-| `symbol_short!("ADMIN")` | Instance | `Address` | Current admin address |
-| `symbol_short!("WATCHERS")` | Instance | `Vec<Address>` | List of authorized watcher node addresses |
+| `DataKey::Admins` | Instance | `Vec<Address>` | Current admin set (multi-admin model) |
+| `DataKey::Watchers` | Instance | `Vec<Address>` | Authorized watcher node addresses, in registration order (enumeration index) |
+| `DataKey::WatcherCount` | Instance | `u32` | Running count of registered watchers |
+| `DataKey::Paused` | Instance | `bool` | Circuit-breaker flag (`set_paused`) |
+| `DataKey::WatcherInfo(Address)` | Persistent | `WatcherInfo` | Per-watcher `address`, `label`, `registered_at`, `registered_by`, `expires_at` |
 
 ### TTL Behavior
 
-WatcherRegistry uses **instance storage exclusively**. To prevent archival during low-activity periods, the contract explicitly extends the instance TTL on every mutating function and on the hot read path `is_authorized`.
+WatcherRegistry extends the **instance** TTL on every mutating function and on the hot read path
+`is_watcher_authorized` / `is_watcher_authorized_at`, and extends a watcher record's **persistent**
+TTL whenever that record is written or read (`get_watcher_info`).
 
-The extension uses the `Default_TTL` constant defined in `contracts/watcher-registry/src/storage.rs` (currently 518,400 ledgers, ~30 days at 5 s/ledger) and is applied via `env: storage().instance().extend_ttl(DEFAULT_TTL, DEFAULT_TTL)`.
+The extension uses the `DEFAULT_TTL` constant defined in `contracts/watcher-registry/src/storage.rs`
+(currently 518,400 ledgers, ~30 days at 5 s/ledger) and is applied via
+`env.storage().instance().extend_ttl(DEFAULT_TTL, DEFAULT_TTL)`.
 
 | Function | TTL Extended |
 |---|---|
-| `is_authorized` | Yes |
-| `register_watcher` | Yes |
-| `remove_watcher` | Yes |
-| `add_admin` | Yes |
-| `remove_admin` | Yes |
-| `set_admin` | Yes |
+| `is_watcher_authorized` / `is_watcher_authorized_at` | instance |
+| `register_watcher` / `batch_register_watchers` | instance + new `WatcherInfo` records |
+| `remove_watcher` / `batch_remove_watchers` / `replace_watcher` | instance |
+| `renew_watcher` | instance + the renewed `WatcherInfo` record |
+| `get_watcher_info` / `get_watcher_registered_at` | instance + the read record |
+| `add_admin` / `remove_admin` / `transfer_admin` / `set_paused` | instance |
 
-There are no persistent storage entries in WatcherRegistry.
+Removing a watcher (or clearing all watchers) deletes its `WatcherInfo` entry, so no orphaned
+persistent records remain.
 
 ---
 
@@ -91,7 +100,8 @@ There are no persistent storage entries in WatcherRegistry.
 |---|---|---|---|
 | AlertRegistry | Persistent | `Alert`, `OwnerIndex`, `ContractIndex` | Contract (`extend_ttl`, 100 ledgers) |
 | AlertRegistry | Instance | `NEXT_ID` | Network |
-| WatcherRegistry | Instance | `ADMIN`, `WATCHERS` | Contract (`extend_ttl`, `DEFAULT_TTL` ledgers) |
+| WatcherRegistry | Instance | `Admins`, `Watchers`, `WatcherCount`, `Paused` | Contract (`extend_ttl`, `DEFAULT_TTL` ledgers) |
+| WatcherRegistry | Persistent | `WatcherInfo(Address)` | Contract (`extend_ttl`, `DEFAULT_TTL` ledgers) |
 
 ## Source of truth for keys
 

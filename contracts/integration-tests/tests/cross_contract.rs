@@ -1,6 +1,8 @@
 use alert_registry::{AlertRegistry, AlertRegistryClient, ContractError as AlertError};
 use soroban_sdk::{testutils::Address as _, vec, Address, Env, IntoVal, String};
-use watcher_registry::{WatcherRegistry, WatcherRegistryClient};
+use watcher_registry::{
+    ContractError as WatcherError, WatcherRegistry, WatcherRegistryClient,
+};
 
 // Re-export setup_both as setup so all tests below compile unchanged.
 use test_utils::setup_both as setup;
@@ -398,4 +400,75 @@ fn test_bump_alert_by_third_party() {
     assert_eq!(after.label, before.label);
     assert_eq!(after.webhook_hash, before.webhook_hash);
     assert_eq!(after.updated_at, before.updated_at);
+}
+
+// ── #623: gated reads keep working while WatcherRegistry is paused ──────────
+
+/// Pausing the `WatcherRegistry` circuit breaker must not break `AlertRegistry`
+/// watcher-gating: `is_watcher_authorized` is a read, so reads bypass the
+/// paused gate. An authorized watcher can still call the gated
+/// `get_alerts_for_contract` while the watcher registry is paused, while
+/// watcher-registry mutations stay blocked.
+#[test]
+fn test_watcher_gating_reads_work_while_watcher_registry_is_paused() {
+    let (env, alert_client, watcher_client) = setup();
+
+    let admin = Address::generate(&env);
+    let watcher = Address::generate(&env);
+    let stranger = Address::generate(&env);
+    let owner = Address::generate(&env);
+    let target = Address::generate(&env);
+
+    // Deploy both registries and enable gating on the alert side.
+    watcher_client.initialize(&admin);
+    watcher_client.register_watcher(&admin, &watcher, &None, &None);
+
+    alert_client.initialize(&admin);
+    alert_client.set_watcher_registry(&admin, &watcher_client.address.clone());
+
+    alert_client.register_alert(
+        &owner,
+        &target,
+        &str(&env, "Alert"),
+        &str(&env, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        &vec![&env, String::from_str(&env, "rule:transfer")],
+        &None,
+    );
+
+    // Sanity: the gate is active — the stranger is rejected.
+    assert_eq!(
+        alert_client
+            .try_get_alerts_for_contract(&stranger, &target)
+            .unwrap_err()
+            .unwrap(),
+        AlertError::NotAWatcher
+    );
+
+    // Pause the watcher registry (circuit breaker).
+    watcher_client.set_paused(&admin, &true);
+    assert!(watcher_client.is_paused());
+
+    // Mutations on the watcher registry are blocked while paused...
+    assert_eq!(
+        watcher_client
+            .try_register_watcher(&admin, &Address::generate(&env), &None, &None)
+            .unwrap_err()
+            .unwrap(),
+        WatcherError::ContractPaused
+    );
+
+    // ...but the authorized watcher still reads through the gate.
+    let alerts = alert_client.get_alerts_for_contract(&watcher, &target);
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts.get(0).unwrap().label, str(&env, "Alert"));
+
+    // The historical authorization query also keeps working while paused.
+    assert!(watcher_client.is_watcher_authorized_at(&watcher, &0));
+
+    // Unpausing restores watcher-registry mutations.
+    watcher_client.set_paused(&admin, &false);
+    assert!(!watcher_client.is_paused());
+    let extra_watcher = Address::generate(&env);
+    watcher_client.register_watcher(&admin, &extra_watcher, &None, &None);
+    assert!(watcher_client.is_watcher_authorized(&extra_watcher));
 }
