@@ -154,6 +154,33 @@ fn confirm_webhook_emits_alert_webhook() {
     assert!(!emitted(&env, "alert", "wh_conf"), "#204: wh_conf must NOT be emitted by confirm_webhook");
 }
 
+// #557 — update_webhook must emit ("alert", "webhook"), not ("alert", "update").
+// Off-chain indexers subscribed to webhook rotation events were receiving update
+// events instead; this test locks in the correct topic pair.
+#[test]
+fn update_webhook_emits_alert_webhook_not_update() {
+    let (env, client, owner, target) = setup();
+    let id = client.register_alert(
+        &owner,
+        &target,
+        &String::from_str(&env, "alert"),
+        &String::from_bytes(&env, &[b'a'; 64]),
+        &vec![&env, String::from_str(&env, "rule:transfer")],
+        &None,
+    );
+    // Clear events from register so we isolate update_webhook's emission.
+    let new_hash = String::from_bytes(&env, &[b'b'; 64]);
+    client.update_webhook(&owner, &id, &new_hash);
+    assert!(
+        emitted(&env, "alert", "webhook"),
+        "#557: update_webhook must emit (alert, webhook)"
+    );
+    assert!(
+        !emitted(&env, "alert", "update"),
+        "#557: update_webhook must NOT emit (alert, update)"
+    );
+}
+
 #[test]
 fn transfer_ownership_emits_alert_transfer() {
     // #450: ownership changes must be visible to off-chain indexers.

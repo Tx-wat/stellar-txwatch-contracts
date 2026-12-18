@@ -44,6 +44,10 @@ jobs:
           done < <(find . \( -name '*.rs' -o -name '*.ts' \) -not -path '*/target/*' -not -path '*/node_modules/*')
           exit $missing
 
+      # Issue #672 — enforce consistent formatting early so later steps are not wasted
+      - name: Format check
+        run: cargo fmt --all -- --check
+
       # Issue #474 — fast WASM type/compile check before the full release build
       - name: Check (WASM target)
         run: cargo check --target wasm32-unknown-unknown
