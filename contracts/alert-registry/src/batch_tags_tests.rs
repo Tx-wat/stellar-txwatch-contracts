@@ -18,7 +18,7 @@ fn setup() -> (Env, AlertRegistryClient<'static>) {
 }
 
 fn hash64(env: &Env) -> String {
-    String::from_str(env, "a3f1b2c4d5e6f7089abcdef01234567890abcdef01234567890abcdef012345")
+    String::from_str(env, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 }
 
 fn input(env: &Env, target: &Address, tags: Option<Vec<String>>) -> AlertInput {

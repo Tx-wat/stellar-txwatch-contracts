@@ -62,6 +62,15 @@ mod rule_edge_tests;
 #[cfg(test)]
 mod bump_next_id_tests;
 
+#[cfg(test)]
+mod batch_tags_tests;
+
+#[cfg(test)]
+mod validate_tags_tests;
+
+#[cfg(test)]
+mod batch_atomicity_tests;
+
 // ── TTL constants ─────────────────────────────────────────────────────────────
 
 /// Default TTL applied to persistent storage entries on every write.
@@ -238,6 +247,9 @@ pub struct AlertInput {
     pub webhook_hash: String,
     /// Rule identifiers that trigger the alert.
     pub rules: Vec<String>,
+    /// Optional tags stored on the resulting alert, validated with the same
+    /// limits as `register_alert` (max `MAX_TAGS` tags of `MAX_TAG_BYTES` bytes).
+    pub tags: Option<Vec<String>>,
 }
 
 // ── Contract ─────────────────────────────────────────────────────────────────
@@ -638,6 +650,8 @@ impl AlertRegistry {
             }
             Self::validate_label(&input.label)?;
             Self::validate_rules(&env, &input.rules)?;
+            // Batch entries go through the same tag limits as register_alert (#617).
+            Self::validate_tags(&input.tags)?;
         }
         Self::assert_per_owner_limit_for(&env, &caller, inputs.len())?;
 
@@ -656,7 +670,7 @@ impl AlertRegistry {
                 updated_at: now,
                 active: true,
                 pending_webhook_hash: None,
-                tags: None,
+                tags: input.tags,
             };
             write_persistent(&env, &DataKey::Alert(id), &config);
             write_persistent(&env, &DataKey::AlertActive(id), &true);

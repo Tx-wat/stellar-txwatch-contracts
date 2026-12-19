@@ -5,6 +5,6 @@ edition = "2021"
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
-alert-registry = { path = "../alert-registry", features = ["testutils"] }
+alert-registry = { path = "../alert-registry", features = ["testutils", "watcher-gating"] }
 watcher-registry = { path = "../watcher-registry", features = ["testutils"] }
 test-utils = { path = "../test-utils" }
