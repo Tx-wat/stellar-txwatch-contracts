@@ -62,6 +62,9 @@ mod rule_edge_tests;
 #[cfg(test)]
 mod bump_next_id_tests;
 
+#[cfg(test)]
+mod contract_index_cleanup_tests;
+
 // ── TTL constants ─────────────────────────────────────────────────────────────
 
 /// Default TTL applied to persistent storage entries on every write.

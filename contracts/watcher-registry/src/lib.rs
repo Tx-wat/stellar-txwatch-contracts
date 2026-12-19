@@ -817,6 +817,15 @@ mod watcher_tests;
 mod batch_remove_tests;
 
 #[cfg(test)]
+mod capacity_warn_tests;
+
+#[cfg(test)]
+mod expiry_authorized_at_tests;
+
+#[cfg(test)]
+mod multi_admin_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use soroban_sdk::{testutils::Address as _, testutils::Events as _, Env, FromVal, IntoVal, Val};
