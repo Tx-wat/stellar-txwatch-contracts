@@ -102,3 +102,18 @@ jobs:
 
       - name: Cargo audit
         run: cargo audit --deny warnings
+
+      # Issue #629 — Verify that bindings/alert-registry TypeScript still
+      # compiles after the WASM is rebuilt from the current contract source.
+      # This catches regressions where a contract change breaks the generated
+      # types before the bindings package is manually republished.
+      - name: Install Stellar CLI
+        run: |
+          curl -sSfL https://github.com/stellar/stellar-cli/releases/latest/download/stellar-cli-x86_64-unknown-linux-gnu.tar.gz \
+            | tar -xz -C /usr/local/bin stellar
+
+      - name: Regenerate TypeScript bindings (alert-registry)
+        run: make bindings
+
+      - name: Type-check alert-registry bindings
+        run: cd bindings/alert-registry && npm ci && npx tsc --noEmit

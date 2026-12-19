@@ -1,11 +1,12 @@
 # Event Reference
 
-This document specifies the planned on-chain events emitted by both contracts.
+This document specifies the on-chain events emitted by both contracts.
 Events follow the Soroban two-topic convention: `(category, action)`.
 
-> **Status:** `register_alert` and `remove_alert` already emit events.
-> All other entries below are **planned** — they define the topic and data
-> shapes that implementors MUST follow when wiring up the remaining events.
+Each entry lists the topic pair, data payload type, triggering entrypoint, implementation status, and an example JSON representation for off-chain indexers.
+
+> **Note on status:** `register_alert` and `remove_alert` were the first events implemented.
+> All entries marked ✅ are present in the deployed contract source.
 
 ---
 
@@ -21,7 +22,22 @@ Emitted when a new alert is successfully registered.
 | Topic 1 | `Symbol("register")` |
 | Data | `(id: u64, owner: Address, target_contract: Address)` |
 
-**Status:** ✅ implemented (`register_alert`)
+**Triggering entrypoint:** `register_alert`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["alert", "register"],
+  "data": {
+    "id": 42,
+    "owner": "GBXXX...ADDR",
+    "target_contract": "CAXXX...CONTRACT"
+  }
+}
+```
 
 ---
 
@@ -35,7 +51,22 @@ Emitted when an alert's rules or active flag are changed.
 | Topic 1 | `Symbol("update")` |
 | Data | `(id: u64, owner: Address, active: bool)` |
 
-**Status:** ✅ implemented (`update_alert`)
+**Triggering entrypoint:** `update_alert`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["alert", "update"],
+  "data": {
+    "id": 42,
+    "owner": "GBXXX...ADDR",
+    "active": true
+  }
+}
+```
 
 ---
 
@@ -49,11 +80,25 @@ Emitted when an alert's webhook hash is rotated.
 | Topic 1 | `Symbol("webhook")` |
 | Data | `(id: u64, caller: Address)` |
 
+**Triggering entrypoint:** `update_webhook`, `confirm_webhook`
+
 > The new hash is intentionally omitted from the event data — it is already
 > stored on-chain and can be read via `get_alert`.  Omitting it keeps the
 > event payload small and avoids redundancy.
 
-**Status:** ✅ implemented (`update_webhook`)
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["alert", "webhook"],
+  "data": {
+    "id": 42,
+    "caller": "GBXXX...ADDR"
+  }
+}
+```
 
 ---
 
@@ -68,10 +113,24 @@ The proposed hash is stored as `pending_webhook_hash` and is **not** yet active.
 | Topic 1 | `Symbol("wh_prop")` |
 | Data | `(id: u64, caller: Address)` |
 
+**Triggering entrypoint:** `propose_webhook`
+
 > Indexers should treat this event as "rotation pending". The active webhook
 > does not change until the matching `alert.webhook` event is seen.
 
-**Status:** ✅ implemented (`propose_webhook`)
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["alert", "wh_prop"],
+  "data": {
+    "id": 42,
+    "caller": "GBXXX...ADDR"
+  }
+}
+```
 
 ---
 
@@ -106,6 +165,8 @@ Emitted when an alert is removed by its owner or by an admin.
 | Topic 1 | `Symbol("remove")` |
 | Data | `(id: u64, admin: Address, owner: Address)` |
 
+**Triggering entrypoint:** `remove_alert`, `remove_alert_by_admin`
+
 > The event data for admin removals includes both the admin who performed the
 > removal **and** the original alert owner.  This allows off-chain indexers
 > and audit/compliance systems to correctly attribute the removal without
@@ -113,7 +174,32 @@ Emitted when an alert is removed by its owner or by an admin.
 > distinguished by tuple arity: owner-initiated events carry 2 fields,
 > admin-initiated events carry 3.  See issue #213 for the design rationale.
 
-**Status:** ✅ implemented (`remove_alert`, `remove_alert_by_admin`)
+**Status:** ✅ implemented
+
+**Example JSON — owner-initiated (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["alert", "remove"],
+  "data": {
+    "id": 42,
+    "caller": "GBXXX...ADDR"
+  }
+}
+```
+
+**Example JSON — admin-initiated (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["alert", "remove"],
+  "data": {
+    "id": 42,
+    "admin": "GBADMIN...ADDR",
+    "owner": "GBOWNER...ADDR"
+  }
+}
+```
 
 ---
 
@@ -127,11 +213,25 @@ Emitted when an alert's TTL is extended via `bump_alert`.
 | Topic 1 | `Symbol("bump")` |
 | Data | `(id: u64, ttl: u32)` |
 
+**Triggering entrypoint:** `bump_alert`
+
 > `ttl` is the **effective** TTL after clamping to `MAX_TTL` (535 680 ledgers
 > ≈ 31 days).  Off-chain indexers can use this event to track renewal activity
 > and predict when alerts will next expire.
 
-**Status:** ✅ implemented (`bump_alert`)
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["alert", "bump"],
+  "data": {
+    "id": 42,
+    "ttl": 120960
+  }
+}
+```
 
 ---
 
@@ -145,9 +245,23 @@ Emitted when an alert's tags are replaced via `update_tags`.
 | Topic 1 | `Symbol("tags")` |
 | Data | `(id: u64, caller: Address)` |
 
+**Triggering entrypoint:** `update_tags`
+
 > The new tag set is not included in the event. Read it with `get_alert`.
 
-**Status:** ✅ implemented (`update_tags`)
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["alert", "tags"],
+  "data": {
+    "id": 42,
+    "caller": "GBXXX...ADDR"
+  }
+}
+```
 
 ---
 
@@ -161,11 +275,26 @@ Emitted when an alert changes owner via `transfer_alert_ownership`.
 | Topic 1 | `Symbol("transfer")` |
 | Data | `(id: u64, old_owner: Address, new_owner: Address)` |
 
+**Triggering entrypoint:** `transfer_alert_ownership`
+
 > Owner indexes are updated in the same transaction. Indexers should move the
 > alert from `old_owner` to `new_owner` on this event. A no-op transfer
 > (`new_owner == owner`) emits nothing.
 
-**Status:** ✅ implemented (`transfer_alert_ownership`)
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["alert", "transfer"],
+  "data": {
+    "id": 42,
+    "old_owner": "GBOLD...ADDR",
+    "new_owner": "GBNEW...ADDR"
+  }
+}
+```
 
 ---
 
@@ -179,7 +308,20 @@ Emitted when the admin role is first initialised.
 | Topic 1 | `Symbol("init")` |
 | Data | `(admin: Address)` |
 
-**Status:** ✅ implemented (`initialize`)
+**Triggering entrypoint:** `initialize`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["admin", "init"],
+  "data": {
+    "admin": "GBXXX...ADDR"
+  }
+}
+```
 
 ---
 
@@ -193,7 +335,21 @@ Emitted when the admin role is transferred to a new address.
 | Topic 1 | `Symbol("transfer")` |
 | Data | `(old_admin: Address, new_admin: Address)` |
 
-**Status:** ✅ implemented (`transfer_admin`)
+**Triggering entrypoint:** `transfer_admin`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["admin", "transfer"],
+  "data": {
+    "old_admin": "GBOLD...ADDR",
+    "new_admin": "GBNEW...ADDR"
+  }
+}
+```
 
 ---
 
@@ -207,7 +363,21 @@ Emitted when the per-owner alert limit is changed.
 | Topic 1 | `Symbol("limit")` |
 | Data | `(admin: Address, limit: u32)` |
 
-**Status:** ✅ implemented (`set_per_owner_alert_limit`)
+**Triggering entrypoint:** `set_per_owner_alert_limit`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["admin", "limit"],
+  "data": {
+    "admin": "GBXXX...ADDR",
+    "limit": 10
+  }
+}
+```
 
 ### `admin.watcher_reg`
 
@@ -220,7 +390,21 @@ Emitted when the admin changes the watcher registry address used for read gating
 | Topic 1 | `Symbol("watcher_reg")` |
 | Data | `(admin: Address, watcher_registry: Address)` |
 
-**Status:** ✅ implemented (`set_watcher_registry`)
+**Triggering entrypoint:** `set_watcher_registry`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["admin", "watcher_reg"],
+  "data": {
+    "admin": "GBXXX...ADDR",
+    "watcher_registry": "CAWATCHER...CONTRACT"
+  }
+}
+```
 
 ---
 
@@ -236,7 +420,20 @@ Emitted when a new watcher address is authorised.
 | Topic 1 | `Symbol("register")` |
 | Data | `(watcher: Address)` |
 
-**Status:** ✅ implemented (`register_watcher`)
+**Triggering entrypoint:** `register_watcher`, `register_watcher_with_label`, `batch_register_watchers`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["watcher", "register"],
+  "data": {
+    "watcher": "GBXXX...ADDR"
+  }
+}
+```
 
 ---
 
@@ -250,13 +447,113 @@ Emitted when a watcher address is de-authorised.
 | Topic 1 | `Symbol("remove")` |
 | Data | `(watcher: Address)` |
 
-**Status:** ✅ implemented (`remove_watcher`, `clear_all_watchers`)
+**Triggering entrypoint:** `remove_watcher`, `batch_remove_watchers`, `clear_all_watchers`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["watcher", "remove"],
+  "data": {
+    "watcher": "GBXXX...ADDR"
+  }
+}
+```
 
 > Dependent systems (e.g. `AlertRegistry` watcher-gating, off-chain trust
 > stores) **must** subscribe to this event to revoke trust immediately when a
 > watcher is deauthorized.  The event is only emitted when the watcher was
 > actually present in the registry — removing an unregistered address is a
 > silent no-op.
+
+---
+
+### `watcher.replace`
+
+Emitted when a watcher is atomically replaced via `replace_watcher` (key rotation).
+A `watcher.remove` event for `old_watcher` is also emitted in the same transaction.
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("watcher")` |
+| Topic 1 | `Symbol("replace")` |
+| Data | `(old_watcher: Address, new_watcher: Address)` |
+
+**Triggering entrypoint:** `replace_watcher`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["watcher", "replace"],
+  "data": {
+    "old_watcher": "GBOLD...ADDR",
+    "new_watcher": "GBNEW...ADDR"
+  }
+}
+```
+
+---
+
+### `watcher.renew`
+
+Emitted when a registered watcher's expiry timestamp is updated via `renew_watcher`.
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("watcher")` |
+| Topic 1 | `Symbol("renew")` |
+| Data | `(watcher: Address, new_expiry: Option<u64>)` |
+
+**Triggering entrypoint:** `renew_watcher`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["watcher", "renew"],
+  "data": {
+    "watcher": "GBXXX...ADDR",
+    "new_expiry": 1735689600
+  }
+}
+```
+
+> `new_expiry` is `null` when the watcher's expiry is cleared (authorization made permanent again).
+
+---
+
+### `watcher.capacity`
+
+Emitted when a registration pushes the watcher count above 80 % of `MAX_WATCHERS` (100).
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("watcher")` |
+| Topic 1 | `Symbol("capacity")` |
+| Data | `(count: u32, max: u32)` |
+
+**Triggering entrypoint:** `register_watcher`, `register_watcher_with_label`, `batch_register_watchers`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["watcher", "capacity"],
+  "data": {
+    "count": 82,
+    "max": 100
+  }
+}
+```
 
 ---
 
@@ -270,13 +567,100 @@ Emitted when the watcher registry admin is first initialised.
 | Topic 1 | `Symbol("init")` |
 | Data | `(admin: Address)` |
 
-**Status:** 🔲 planned (`initialize`)
+**Triggering entrypoint:** `initialize`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["admin", "init"],
+  "data": {
+    "admin": "GBXXX...ADDR"
+  }
+}
+```
+
+---
+
+### `admin.add`
+
+Emitted when a new address is added to the admin set.
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("admin")` |
+| Topic 1 | `Symbol("add")` |
+| Data | `(caller: Address, new_admin: Address)` |
+
+**Triggering entrypoint:** `add_admin`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["admin", "add"],
+  "data": {
+    "caller": "GBCALLER...ADDR",
+    "new_admin": "GBNEW...ADDR"
+  }
+}
+```
+
+---
+
+### `admin.remove`
+
+Emitted when an address is removed from the admin set.
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("admin")` |
+| Topic 1 | `Symbol("remove")` |
+| Data | `(caller: Address, target_admin: Address)` |
+
+**Triggering entrypoint:** `remove_admin`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["admin", "remove"],
+  "data": {
+    "caller": "GBCALLER...ADDR",
+    "target_admin": "GBTARGET...ADDR"
+  }
+}
+```
+
+> When an admin removes themselves, an additional `("admin", "self_remove")` event is emitted with data `caller: Address`.
+
+---
+
+### `admin.self_remove`
+
+Emitted in addition to `admin.remove` when an admin removes their own address from the set.
+
+| Field | Value |
+|---|---|
+| Topic 0 | `Symbol("admin")` |
+| Topic 1 | `Symbol("self_remove")` |
+| Data | `(caller: Address)` |
+
+**Triggering entrypoint:** `remove_admin` (when `caller == target_admin`)
+
+**Status:** ✅ implemented
 
 ---
 
 ### `admin.transfer`
 
-Emitted when the watcher registry admin role is transferred.
+Emitted when the entire admin set is replaced with a single new admin.
 
 | Field | Value |
 |---|---|
@@ -284,25 +668,48 @@ Emitted when the watcher registry admin role is transferred.
 | Topic 1 | `Symbol("transfer")` |
 | Data | `(old_admin: Address, new_admin: Address)` |
 
-**Status:** 🔲 planned (`transfer_admin`)
+**Triggering entrypoint:** `transfer_admin`
+
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["admin", "transfer"],
+  "data": {
+    "old_admin": "GBOLD...ADDR",
+    "new_admin": "GBNEW...ADDR"
+  }
+}
+```
 
 ---
 
-### `admin.watcher_reg`
+### `admin.pause` / `admin.unpause`
 
-Planned event for registering the `AlertRegistry` watcher-registry link (`set_watcher_registry`).
-Tracked by issue #423. The data shape below is the proposed shape; implementors must confirm it
-against #423 before wiring the event.
+Emitted when the circuit-breaker state changes via `set_paused`. Idempotent — if the state does not change, no event is emitted.
 
 | Field | Value |
 |---|---|
 | Topic 0 | `Symbol("admin")` |
-| Topic 1 | `Symbol("watcher_reg")` |
-| Data | `(admin: Address, watcher_registry: Address)` |
+| Topic 1 | `Symbol("pause")` or `Symbol("unpause")` |
+| Data | `(admin: Address)` |
 
-**Status:** 🔲 planned (`set_watcher_registry`, #423)
+**Triggering entrypoint:** `set_paused`
 
----
+**Status:** ✅ implemented
+
+**Example JSON (off-chain indexer):**
+```json
+{
+  "type": "contract_event",
+  "topics": ["admin", "pause"],
+  "data": {
+    "admin": "GBXXX...ADDR"
+  }
+}
+```
 
 ## Implementation Notes
 

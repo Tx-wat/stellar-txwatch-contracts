@@ -8,7 +8,23 @@ This document describes every storage key used by both contracts, its value type
 
 Source: `contracts/alert-registry/src/lib.rs`
 
-### Storage Keys
+### DataKey Enum Variants
+
+The `DataKey` enum is declared in `contracts/alert-registry/src/lib.rs` and covers all persistent and instance storage entries for this contract.
+
+| DataKey Variant | Storage Tier | Value Type | TTL Policy |
+|---|---|---|---|
+| `DataKey::Alert(u64)` | Persistent | `AlertConfig` | Extended by `DEFAULT_TTL` (120 960 ledgers, ~7 days) on every write that touches this entry |
+| `DataKey::AlertActive(u64)` | Persistent | `bool` | Extended by `DEFAULT_TTL` on every write; allows reading the active flag without deserializing the full `AlertConfig` |
+| `DataKey::OwnerIndex(Address)` | Persistent | `Vec<u64>` | Extended by `DEFAULT_TTL` on every write to any alert owned by that address |
+| `DataKey::ContractIndex(Address)` | Persistent | `Vec<u64>` | Extended by `DEFAULT_TTL` on every write to any alert watching that contract |
+| `DataKey::NextId` | Instance | `u64` | Lifetime tied to the contract instance; no explicit per-entry TTL |
+| `DataKey::Admin` | Instance | `Vec<Address>` | Lifetime tied to the contract instance; legacy single-`Address` values are migrated on read |
+| `DataKey::Limit` | Instance | `u32` | Lifetime tied to the contract instance |
+| `DataKey::Paused` | Instance | `bool` | Lifetime tied to the contract instance; defaults to `false` when absent |
+| `DataKey::WatcherRegistry` | Instance | `Address` | Lifetime tied to the contract instance; absent until `set_watcher_registry` is called |
+
+### Storage Keys (legacy description)
 
 | Key | Tier | Value Type | Description |
 |---|---|---|---|
@@ -60,11 +76,25 @@ The `NEXT_ID` instance key has no explicit TTL management — its lifetime is ti
 
 Source: `contracts/watcher-registry/src/lib.rs`
 
+### DataKey Enum Variants
+
+The `DataKey` enum is declared in `contracts/watcher-registry/src/lib.rs` and covers all instance storage entries for this contract. WatcherRegistry uses **instance storage exclusively** — there are no persistent storage entries.
+
+| DataKey Variant | Storage Tier | Value Type | TTL Policy |
+|---|---|---|---|
+| `DataKey::Admins` | Instance | `Vec<Address>` | Extended by `DEFAULT_TTL` (518 400 ledgers, ~30 days) on every mutating call and on `is_watcher_authorized` reads |
+| `DataKey::Watchers` | Instance | `Vec<Address>` | Extended by `DEFAULT_TTL` on every mutating call and on `is_watcher_authorized` reads |
+| `DataKey::Expiries` | Instance | `Map<Address, u64>` | Extended by `DEFAULT_TTL` on every mutating call; absent until the first `register_watcher` call with `expires_at: Some(...)` |
+| `DataKey::Paused` | Instance | `bool` | Extended by `DEFAULT_TTL` on `set_paused`; defaults to `false` when absent |
+
+> `WatcherCount` / `symbol_short!("W_CNT")` is an additional instance key used as a cheap counter to avoid deserializing the full `Watchers` vec; it mirrors `Watchers.len()` and is kept in sync by all mutating entrypoints.
+
 ### Storage Keys
+
 | Key | Tier | Value Type | Description |
 |---|---|---|---|
-| `symbol_short!("ADMIN")` | Instance | `Address` | Current admin address |
-| `symbol_short!("WATCHERS")` | Instance | `Vec<Address>` | List of authorized watcher node addresses |
+| `DataKey::Admins` | Instance | `Vec<Address>` | Set of current admin addresses |
+| `DataKey::Watchers` | Instance | `Vec<Address>` | List of authorized watcher node addresses |
 
 ### TTL Behavior
 
@@ -89,14 +119,12 @@ There are no persistent storage entries in WatcherRegistry.
 
 | Contract | Tier | Keys | TTL Managed By |
 |---|---|---|---|
-| AlertRegistry | Persistent | `Alert`, `OwnerIndex`, `ContractIndex` | Contract (`extend_ttl`, 100 ledgers) |
-| AlertRegistry | Instance | `NEXT_ID` | Network |
-| WatcherRegistry | Instance | `ADMIN`, `WATCHERS` | Contract (`extend_ttl`, `DEFAULT_TTL` ledgers) |
+| AlertRegistry | Persistent | `Alert`, `AlertActive`, `OwnerIndex`, `ContractIndex` | Contract (`write_persistent` helper, `DEFAULT_TTL` = 120 960 ledgers) |
+| AlertRegistry | Instance | `NextId`, `Admin`, `Limit`, `Paused`, `WatcherRegistry` | Network (instance lifetime) |
+| WatcherRegistry | Instance | `Admins`, `Watchers`, `Expiries`, `Paused` | Contract (`extend_instance_ttl`, `DEFAULT_TTL` = 518 400 ledgers) |
 
 ## Source of truth for keys
 
-`AlertRegistry` keys are defined in `contracts/alert-registry/src/lib.rs`, the only module the
-contract compiles from `lib.rs`. `AlertActive(id)` is the separate active flag, and `NEXT_ID`
-is the instance counter. The files `types.rs`, `storage.rs` and `contract.rs` are not declared in
-`lib.rs`, and their older `DataKey` definitions do not apply to the deployed contract. Read this
-document against `lib.rs`, not against those files.
+`AlertRegistry` keys are defined in `contracts/alert-registry/src/lib.rs` as the `DataKey` enum.
+`WatcherRegistry` keys are defined in `contracts/watcher-registry/src/lib.rs` as the `DataKey` enum.
+Read this document against those source files, not against any stale `storage.rs` or `contract.rs` modules.
