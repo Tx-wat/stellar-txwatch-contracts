@@ -1,7 +1,10 @@
-//! Tests for `get_alerts_modified_since` when the ID range has removed entries (#483).
+//! Tests for `get_alerts_modified_since`.
 //!
-//! The scan starts at ID 0 and runs up to `NEXT_ID`. These tests check that results stay
-//! correct when removed IDs sit at the head, in the middle, or in the tail of that range.
+//! The scan starts at ID 0 and runs up to `NEXT_ID`; these tests keep results
+//! correct when removed IDs sit at the head, in the middle, or in the tail of
+//! that range (#483). They also pin the incremental-sync contract of the `since`
+//! filter: only alerts whose `updated_at` is at or after the queried timestamp
+//! are returned (#397 / #613).
 
 #![cfg(test)]
 
@@ -29,6 +32,40 @@ fn register(env: &Env, client: &AlertRegistryClient<'static>, owner: &Address, l
         &vec![env, String::from_str(env, "rule:transfer")],
         &None,
     )
+}
+
+/// Only the alert updated at `T2` is returned by `get_alerts_modified_since(T2)`
+/// when both alerts were registered at the earlier timestamp `T1` (#397 / #613).
+#[test]
+fn update_at_t2_is_the_only_alert_returned_since_t2() {
+    let (env, client) = setup();
+    let owner = Address::generate(&env);
+
+    let t1 = 1_000u64;
+    let t2 = 5_000u64;
+
+    // Both alerts are registered at ledger time T1.
+    env.ledger().set_timestamp(t1);
+    let touched = register(&env, &client, &owner, "touched");
+    let _untouched = register(&env, &client, &owner, "untouched");
+
+    // Only the first alert is written again at T2 > T1, so its `updated_at`
+    // moves to T2 while the second alert stays at T1.
+    env.ledger().set_timestamp(t2);
+    client.update_alert(
+        &owner,
+        &touched,
+        &vec![env, String::from_str(env, "rule:transfer")],
+        &true,
+    );
+
+    // An incremental sync from T1 still sees both live alerts.
+    assert_eq!(client.get_alerts_modified_since(&t1).len(), 2);
+
+    // A sync from T2 returns only the alert that was just updated.
+    let results = client.get_alerts_modified_since(&t2);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results.get(0).unwrap().label, String::from_str(&env, "touched"));
 }
 
 #[test]
