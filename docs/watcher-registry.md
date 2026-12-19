@@ -311,3 +311,17 @@ make a cross-contract call to an address that is not a watcher registry, and the
 
 Until that is fixed, there is no supported way to turn gating off once it is on. Do not rely on the
 zero-address approach. Each call can only replace the configured address with another one. It cannot clear it.
+
+## Internal layout
+
+- **Counter management (`contracts/shared`, #661).** The live watcher count
+  returned by `get_watcher_count` is managed through the shared `CounterStore`
+  trait implemented for `WatcherRegistry`: registration increments it, removal
+  decrements it and `clear_all_watchers` resets it to zero. The same trait backs
+  the alert registry's monotonic alert-ID counter, so neither contract keeps a
+  private copy of the counter read/write code. `contracts/test-utils` re-exports
+  the trait for the test suites, because the contracts cannot depend on the
+  dev-only `test-utils` crate without a dependency cycle.
+- **List scans (#660).** Admin and watcher list operations use `Vec::iter()`
+  and `Vec::contains` instead of `for i in 0..vec.len()` positional indexing;
+  pagination slices the list with `skip`/`take`.

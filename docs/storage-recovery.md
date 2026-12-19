@@ -67,8 +67,10 @@ Each registration reads the counter, uses that value as the new alert's ID, and 
 If the counter expires, the next registration reads the default `0`, so it can hand out an ID
 that a live alert already uses.
 
-Note: `contracts/alert-registry/src/storage.rs` has a second counter under `DataKey::NextId` in
-persistent storage. Check which code path your deployed build uses before acting on what you see.
+Note: the earlier duplicated counter implementation under `DataKey::NextId` in a
+`contracts/alert-registry/src/storage.rs` module was removed when counter management was
+unified behind the shared `CounterStore` trait (#661). The live counter is the single
+instance-storage `DataKey::NextId` entry managed in `contracts/alert-registry/src/lib.rs`.
 
 **Symptoms**
 

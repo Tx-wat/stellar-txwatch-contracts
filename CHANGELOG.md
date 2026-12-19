@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `docs/grafana/alert-registry-dashboard.json`: starter Grafana dashboard template with panels for total alerts, new registrations per hour, the active/inactive ratio and watcher authorization checks per hour, driven by the event indexer described in `docs/event-indexing.md` (#658).
+- `contracts/shared` (`txwatch-shared`) crate exposing the `CounterStore` trait, implemented by both contracts for their counters (#661).
+
+### Changed
+- `alert-registry` input validation moved to `src/validation.rs` (`validate_label`, `validate_webhook_hash`, `validate_rules`, `validate_rule`, `validate_tags`); every accepting entrypoint and the dry-run `validate_alert_input` now calls the module, which is unit-tested by `src/validation_module_tests.rs` (#659).
+- Counter management unified behind the shared `CounterStore` trait: `AlertRegistry` keeps its monotonic ID counter (no decrement/reset) and `WatcherRegistry` keeps its live count (increment/decrement/reset); `contracts/test-utils` re-exports the trait (#661).
+- Index-based `for i in 0..vec.len()` loops replaced with `Vec::iter()` (plus `skip`/`take` for pagination and `Vec::contains` for membership) across both contracts (#660).
+
+### Added
 - `AlertRegistry::get_alert_summary(owner) -> AlertSummary` returns `{ total, active, inactive }` in one call (#419).
 - `WatcherRegistry::batch_remove_watchers(admin, watchers) -> Result<u32, ContractError>` removes up to `MAX_BATCH_SIZE` (20) watchers in one call, skipping unregistered addresses and emitting `watcher.remove` per removed address. Returns `BatchTooLarge` for oversized batches (#421).
 - Optional `note: Option<String>` (max 128 bytes) on `propose_webhook`, included in the `alert.wh_prop` event data and not stored on-chain (#420).

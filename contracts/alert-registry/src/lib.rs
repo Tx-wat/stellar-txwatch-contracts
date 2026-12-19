@@ -4,12 +4,12 @@ use soroban_sdk::{
     contract, contractimpl, contracttype, contracterror, panic_with_error, symbol_short, vec, Address, Env, IntoVal, String, TryFromVal, Val, Vec,
 };
 
-// ── Storage keys ────────────────────────────────────────────────────────────
+mod validation;
 
-#[cfg(test)]
-#[path = "nonexistent_skip.rs"]
-#[cfg(any())]
-mod contract_tests;
+use txwatch_shared::CounterStore;
+use validation::{validate_label, validate_rules, validate_tags, validate_webhook_hash};
+
+// ── Storage keys ────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod error_variant_tests;
@@ -19,6 +19,9 @@ mod batch_pause_tests;
 
 #[cfg(test)]
 mod validation_tests;
+
+#[cfg(test)]
+mod validation_module_tests;
 
 #[cfg(test)]
 mod ttl_expiry_tests;
@@ -127,6 +130,8 @@ pub enum DataKey {
     Paused,
     /// Address of the configured `WatcherRegistry` (instance storage).
     WatcherRegistry,
+    /// Optional delegate that may act on the owner's behalf for this alert.
+    Delegate(u64),
 }
 
 #[contracterror]
@@ -238,6 +243,57 @@ pub struct AlertInput {
     pub webhook_hash: String,
     /// Rule identifiers that trigger the alert.
     pub rules: Vec<String>,
+}
+
+/// Which principal triggered an alert removal (#213).
+///
+/// Selects the payload of the `("alert", "remove")` event: owner-initiated
+/// removals carry `(id, caller)` while admin-initiated ones also carry the
+/// owner, so the two can be told apart downstream.
+enum Removal<'a> {
+    /// Removed by the alert's owner.
+    ByOwner,
+    /// Removed by an admin on behalf of `owner`.
+    ByAdmin { owner: &'a Address },
+}
+
+// ── Shared counter management (#661) ──────────────────────────────────────────
+
+/// Back the alert ID counter with the shared [`CounterStore`] implementation
+/// so both registries manage their counters through one code path (#661).
+impl CounterStore for AlertRegistry {
+    type Key = DataKey;
+    type Error = ContractError;
+
+    fn counter_key() -> DataKey {
+        DataKey::NextId
+    }
+
+    /// Atomically read and advance the monotonic alert counter.
+    ///
+    /// Returns the previous value, so the first allocated ID is `0`. The
+    /// counter is never decremented or reset: IDs are not recycled, even
+    /// after removal, which is the guarantee `get_alert_count` documents.
+    fn increment_count(env: &Env) -> Result<u64, ContractError> {
+        let id = Self::load_count(env);
+        let next = id.checked_add(1).ok_or(ContractError::CounterOverflow)?;
+        env.storage().instance().set(&Self::counter_key(), &next);
+        Self::after_count_write(env);
+        Ok(id)
+    }
+
+    /// Monotonic counter: removals must not decrease it.
+    fn decrement_count(_env: &Env) {}
+
+    /// Monotonic counter: there is no admin path that clears all alerts.
+    fn reset_count(_env: &Env) {}
+
+    /// Keep the instance (and with it the counter) alive across quiet periods (#212).
+    fn after_count_write(env: &Env) {
+        env.storage()
+            .instance()
+            .extend_ttl(DEFAULT_TTL, DEFAULT_TTL);
+    }
 }
 
 // ── Contract ─────────────────────────────────────────────────────────────────
@@ -531,13 +587,11 @@ impl AlertRegistry {
     ) -> Result<u64, ContractError> {
         owner.require_auth();
         Self::assert_not_paused(&env)?;
-        if webhook_hash.len() != 64 {
-            return Err(ContractError::InvalidWebhookHash);
-        }
+        validate_webhook_hash(&webhook_hash)?;
 
-        Self::validate_label(&label)?;
-        Self::validate_rules(&env, &rules)?;
-        Self::validate_tags(&tags)?;
+        validate_label(&label)?;
+        validate_rules(&env, &rules)?;
+        validate_tags(&tags)?;
         Self::assert_per_owner_limit(&env, &owner)?;
 
         let id = Self::next_id(&env)?;
@@ -592,12 +646,10 @@ impl AlertRegistry {
     ) -> Result<(), ContractError> {
         let _ = target_contract;
         Self::assert_not_paused(&env)?;
-        if webhook_hash.len() != 64 {
-            return Err(ContractError::InvalidWebhookHash);
-        }
-        Self::validate_label(&label)?;
-        Self::validate_rules(&env, &rules)?;
-        Self::validate_tags(&tags)?;
+        validate_webhook_hash(&webhook_hash)?;
+        validate_label(&label)?;
+        validate_rules(&env, &rules)?;
+        validate_tags(&tags)?;
         Self::assert_per_owner_limit_readonly(&env, &owner, 1)?;
         Ok(())
     }
@@ -631,20 +683,16 @@ impl AlertRegistry {
             return Err(ContractError::BatchTooLarge);
         }
 
-        for i in 0..inputs.len() {
-            let input = inputs.get(i).unwrap();
-            if input.webhook_hash.len() != 64 {
-                return Err(ContractError::InvalidWebhookHash);
-            }
-            Self::validate_label(&input.label)?;
-            Self::validate_rules(&env, &input.rules)?;
+        for input in inputs.iter() {
+            validate_webhook_hash(&input.webhook_hash)?;
+            validate_label(&input.label)?;
+            validate_rules(&env, &input.rules)?;
         }
         Self::assert_per_owner_limit_for(&env, &caller, inputs.len())?;
 
         let now = env.ledger().timestamp();
         let mut ids: Vec<u64> = vec![&env];
-        for i in 0..inputs.len() {
-            let input = inputs.get(i).unwrap();
+        for input in inputs.iter() {
             let id = Self::next_id(&env)?;
             let config = AlertConfig {
                 label: input.label,
@@ -739,7 +787,7 @@ impl AlertRegistry {
             .ok_or(ContractError::AlertNotFound)?;
 
         Self::assert_owner(&config, &caller)?;
-        Self::validate_rules(&env, &rules)?;
+        validate_rules(&env, &rules)?;
 
         config.rules = rules;
         config.active = active;
@@ -856,9 +904,7 @@ impl AlertRegistry {
 
         Self::assert_owner(&config, &caller)?;
 
-        if webhook_hash.len() != 64 {
-            return Err(ContractError::InvalidWebhookHash);
-        }
+        validate_webhook_hash(&webhook_hash)?;
 
         config.webhook_hash = webhook_hash;
         config.updated_at = env.ledger().timestamp();
@@ -919,14 +965,12 @@ impl AlertRegistry {
     ) -> Result<(), ContractError> {
         caller.require_auth();
         if let Some(n) = &note {
-            Self::validate_label(n)?;
+            validate_label(n)?;
         }
 
         // Validate before staging: an invalid pending hash would otherwise be
         // promoted by `confirm_webhook` and break off-chain watcher delivery (#444).
-        if new_webhook_hash.len() != 64 {
-            return Err(ContractError::InvalidWebhookHash);
-        }
+        validate_webhook_hash(&new_webhook_hash)?;
 
         let mut config: AlertConfig = env
             .storage()
@@ -1026,7 +1070,7 @@ impl AlertRegistry {
         caller.require_auth();
         Self::assert_not_paused(&env)?;
 
-        Self::validate_label(&label)?;
+        validate_label(&label)?;
 
         let mut config: AlertConfig = env
             .storage()
@@ -1315,8 +1359,7 @@ impl AlertRegistry {
         }
 
         let mut renewed: u32 = 0;
-        for i in 0..config_ids.len() {
-            let id = config_ids.get(i).unwrap();
+        for id in config_ids.iter() {
             let config: Option<AlertConfig> = env
                 .storage()
                 .persistent()
@@ -1422,8 +1465,8 @@ impl AlertRegistry {
         let live = Self::live_ids(&env, &Self::owner_index(&env, &owner));
         let end = offset.saturating_add(effective_limit).min(live.len());
         let mut page: Vec<u64> = Vec::new(&env);
-        for i in offset..end {
-            page.push_back(live.get(i).unwrap());
+        for id in live.iter().skip(offset as usize).take(end.saturating_sub(offset) as usize) {
+            page.push_back(id);
         }
         page
     }
@@ -1465,8 +1508,12 @@ impl AlertRegistry {
         let start = offset.min(active.len());
         let end = offset.saturating_add(effective_limit).min(active.len());
         let mut out: Vec<AlertConfig> = vec![&env];
-        for i in start..end {
-            out.push_back(active.get(i).unwrap());
+        for config in active
+            .iter()
+            .skip(start as usize)
+            .take(end.saturating_sub(start) as usize)
+        {
+            out.push_back(config);
         }
         Ok(out)
     }
@@ -1478,14 +1525,14 @@ impl AlertRegistry {
     /// Inactive and removed alerts are skipped. Read-only, no auth.
     #[must_use]
     pub fn get_alerts_by_rule(env: Env, rule: String) -> Vec<AlertConfig> {
-        let next: u64 = env
-            .storage()
-            .instance()
-            .get(&symbol_short!("NEXT_ID"))
-            .unwrap_or(0u64);
+        // The scan is bounded by the monotonic counter, which also backs
+        // `get_alert_count`; read it through the shared counter store (#661).
+        let next: u64 = Self::load_count(&env);
         let mut out: Vec<AlertConfig> = Vec::new(&env);
-        let mut id: u64 = 0;
-        while id < next && out.len() < MAX_BATCH_SIZE {
+        for id in 0..next {
+            if out.len() >= MAX_BATCH_SIZE {
+                break;
+            }
             if let Some(cfg) = env
                 .storage()
                 .persistent()
@@ -1495,7 +1542,6 @@ impl AlertRegistry {
                     out.push_back(cfg);
                 }
             }
-            id += 1;
         }
         out
     }
@@ -1585,8 +1631,7 @@ impl AlertRegistry {
         Self::assert_not_paused(&env).unwrap_or_else(|e| panic_with_error!(&env, e));
         let ids = Self::owner_index(&env, &caller);
         let mut count: u32 = 0;
-        for i in 0..ids.len() {
-            let id = ids.get(i).unwrap();
+        for id in ids.iter() {
             if let Some(mut cfg) = env
                 .storage()
                 .persistent()
@@ -1619,8 +1664,7 @@ impl AlertRegistry {
         caller.require_auth();
         let ids = Self::owner_index(&env, &caller);
         let mut count: u32 = 0;
-        for i in 0..ids.len() {
-            let id = ids.get(i).unwrap();
+        for id in ids.iter() {
             if let Some(mut cfg) = env
                 .storage()
                 .persistent()
@@ -1751,7 +1795,7 @@ impl AlertRegistry {
             .get(&DataKey::Alert(config_id))
             .ok_or(ContractError::AlertNotFound)?;
         Self::assert_owner(&config, &caller)?;
-        Self::validate_tags(&tags)?;
+        validate_tags(&tags)?;
         config.tags = tags;
         config.updated_at = env.ledger().timestamp();
         write_persistent(&env, &DataKey::Alert(config_id), &config);
@@ -1847,10 +1891,7 @@ impl AlertRegistry {
     /// if you need the number of currently live alerts for a given owner.
     #[must_use]
     pub fn get_alert_count(env: Env) -> u64 {
-        env.storage()
-            .instance()
-            .get(&DataKey::NextId)
-            .unwrap_or(0u64)
+        Self::load_count(&env)
     }
 
     /// Get the number of currently active (non-removed) alerts owned by `owner`.
@@ -1860,8 +1901,7 @@ impl AlertRegistry {
     pub fn get_active_alert_count(env: Env, owner: Address) -> u32 {
         let ids = Self::owner_index(&env, &owner);
         let mut count: u32 = 0;
-        for i in 0..ids.len() {
-            let id = ids.get(i).unwrap();
+        for id in ids.iter() {
             if env.storage().persistent().has(&DataKey::Alert(id)) {
                 count += 1;
             }
@@ -1879,8 +1919,7 @@ impl AlertRegistry {
         let ids = Self::owner_index(&env, &owner);
         let mut active: u32 = 0;
         let mut inactive: u32 = 0;
-        for i in 0..ids.len() {
-            let id = ids.get(i).unwrap();
+        for id in ids.iter() {
             if let Some(config) = env
                 .storage()
                 .persistent()
@@ -1931,8 +1970,7 @@ impl AlertRegistry {
 
     fn live_ids(env: &Env, ids: &Vec<u64>) -> Vec<u64> {
         let mut out: Vec<u64> = vec![env];
-        for i in 0..ids.len() {
-            let id = ids.get(i).unwrap();
+        for id in ids.iter() {
             if env.storage().persistent().has(&DataKey::Alert(id)) {
                 out.push_back(id);
             }
@@ -1970,20 +2008,6 @@ impl AlertRegistry {
         }
     }
 
-    fn validate_tags(tags: &Option<Vec<String>>) -> Result<(), ContractError> {
-        if let Some(t) = tags {
-            if t.len() > MAX_TAGS {
-                return Err(ContractError::TooManyTags);
-            }
-            for tag in t.iter() {
-                if tag.len() > MAX_TAG_BYTES {
-                    return Err(ContractError::TagTooLong);
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Check that `owner` has not reached the per-owner active alert cap.
     ///
     /// A limit of `0` means **no cap is enforced** — this is the default when
@@ -2008,8 +2032,7 @@ impl AlertRegistry {
         if limit > 0 {
             let ids = Self::owner_index(env, owner);
             let mut live: u32 = 0;
-            for i in 0..ids.len() {
-                let id = ids.get(i).unwrap();
+            for id in ids.iter() {
                 if env.storage().persistent().has(&DataKey::Alert(id)) {
                     live = live.saturating_add(1);
                 }
@@ -2032,8 +2055,7 @@ impl AlertRegistry {
         if limit > 0 {
             let ids = Self::owner_index(env, owner);
             let mut live_ids: Vec<u64> = vec![env];
-            for i in 0..ids.len() {
-                let id = ids.get(i).unwrap();
+            for id in ids.iter() {
                 if env.storage().persistent().has(&DataKey::Alert(id)) {
                     live_ids.push_back(id);
                 }
@@ -2051,48 +2073,6 @@ impl AlertRegistry {
             if live_ids.len().saturating_add(additional) > limit {
                 return Err(ContractError::OwnerAlertLimitExceeded);
             }
-        }
-        Ok(())
-    }
-
-    /// Validate that a label does not exceed the 128-byte limit.
-    fn validate_label(label: &String) -> Result<(), ContractError> {
-        if label.len() > 128 {
-            return Err(ContractError::LabelTooLong);
-        }
-        Ok(())
-    }
-
-    fn validate_rules(env: &Env, rules: &Vec<String>) -> Result<(), ContractError> {
-        if rules.is_empty() {
-            return Err(ContractError::EmptyRules);
-        }
-        if rules.len() > 50 {
-            return Err(ContractError::TooManyRules);
-        }
-        // Validate each rule descriptor and check for duplicates in a single pass.
-        // No std HashMap available in no_std Soroban — use a linear scan instead.
-        let mut seen: Vec<String> = Vec::new(env);
-        for i in 0..rules.len() {
-            let rule = rules.get(i).unwrap();
-            Self::validate_rule(env, &rule)?;
-            for j in 0..seen.len() {
-                if seen.get(j).unwrap() == rule {
-                    return Err(ContractError::DuplicateRule);
-                }
-            }
-            seen.push_back(rule);
-        }
-        Ok(())
-    }
-
-    fn validate_rule(env: &Env, rule: &String) -> Result<(), ContractError> {
-        let transfer = String::from_str(env, "rule:transfer");
-        let mint = String::from_str(env, "rule:mint");
-        let invoke = String::from_str(env, "rule:invoke");
-        let all = String::from_str(env, "rule:all");
-        if *rule != transfer && *rule != mint && *rule != invoke && *rule != all {
-            return Err(ContractError::InvalidRuleDescriptor);
         }
         Ok(())
     }
@@ -2136,24 +2116,12 @@ impl AlertRegistry {
     /// Atomically read and increment the global alert ID counter.
     ///
     /// Returns the current value before incrementing, so the first ID is `0`.
-    /// The counter is stored in instance storage and its TTL is extended on
-    /// every call, so it survives as long as the instance is alive.
+    /// The counter mechanics live in the shared [`CounterStore`]
+    /// implementation for [`AlertRegistry`] (#661): the monotonic read/advance
+    /// pair, its overflow check and the instance TTL extension are defined
+    /// once and reused by the watcher registry's live counter.
     fn next_id(env: &Env) -> Result<u64, ContractError> {
-        let id: u64 = env
-            .storage()
-            .instance()
-            .get(&DataKey::NextId)
-            .unwrap_or(0u64);
-        let next = id.checked_add(1).ok_or(ContractError::CounterOverflow)?;
-        env.storage()
-            .instance()
-            .set(&DataKey::NextId, &next);
-        // Extend instance TTL so the counter stays alive even when only
-        // bump_alert calls come in and no new registrations are happening (#212).
-        env.storage()
-            .instance()
-            .extend_ttl(DEFAULT_TTL, DEFAULT_TTL);
-        Ok(id)
+        Self::increment_count(env)
     }
 
     /// Load the list of alert IDs owned by `owner`, or an empty vec.
@@ -2175,10 +2143,8 @@ impl AlertRegistry {
     /// Append `id` to the owner's index and persist it with a refreshed TTL.
     fn push_owner_index(env: &Env, owner: &Address, id: u64) -> Result<(), ContractError> {
         let mut ids = Self::owner_index(env, owner);
-        for i in 0..ids.len() {
-            if ids.get(i).unwrap() == id {
-                return Err(ContractError::DuplicateAlertId);
-            }
+        if ids.contains(&id) {
+            return Err(ContractError::DuplicateAlertId);
         }
         ids.push_back(id);
         write_persistent(&env, &DataKey::OwnerIndex(owner.clone()), &ids);
@@ -2188,10 +2154,8 @@ impl AlertRegistry {
     /// Append `id` to the contract's index and persist it with a refreshed TTL.
     fn push_contract_index(env: &Env, target: &Address, id: u64) -> Result<(), ContractError> {
         let mut ids = Self::contract_index(env, target);
-        for i in 0..ids.len() {
-            if ids.get(i).unwrap() == id {
-                return Err(ContractError::DuplicateAlertId);
-            }
+        if ids.contains(&id) {
+            return Err(ContractError::DuplicateAlertId);
         }
         ids.push_back(id);
         write_persistent(&env, &DataKey::ContractIndex(target.clone()), &ids);
@@ -2202,8 +2166,7 @@ impl AlertRegistry {
     fn remove_from_owner_index(env: &Env, owner: &Address, id: u64) {
         let ids = Self::owner_index(env, owner);
         let mut updated: Vec<u64> = vec![env];
-        for i in 0..ids.len() {
-            let v = ids.get(i).unwrap();
+        for v in ids.iter() {
             if v != id {
                 updated.push_back(v);
             }
@@ -2222,8 +2185,7 @@ impl AlertRegistry {
     fn remove_from_contract_index(env: &Env, target: &Address, id: u64) {
         let ids = Self::contract_index(env, target);
         let mut updated: Vec<u64> = vec![env];
-        for i in 0..ids.len() {
-            let v = ids.get(i).unwrap();
+        for v in ids.iter() {
             if v != id {
                 updated.push_back(v);
             }
@@ -2244,8 +2206,7 @@ impl AlertRegistry {
     /// skipped.
     fn configs_for_ids(env: &Env, ids: &Vec<u64>) -> Vec<AlertConfig> {
         let mut out: Vec<AlertConfig> = vec![env];
-        for i in 0..ids.len() {
-            let id = ids.get(i).unwrap();
+        for id in ids.iter() {
             if let Some(cfg) = env.storage().persistent().get(&DataKey::Alert(id)) {
                 out.push_back(cfg);
             }
@@ -2259,8 +2220,7 @@ impl AlertRegistry {
     /// whose `active` field is `false`.
     fn active_configs_for_ids(env: &Env, ids: &Vec<u64>) -> Vec<AlertConfig> {
         let mut out: Vec<AlertConfig> = vec![env];
-        for i in 0..ids.len() {
-            let id = ids.get(i).unwrap();
+        for id in ids.iter() {
             if let Some(cfg) = env.storage().persistent().get::<DataKey, AlertConfig>(&DataKey::Alert(id)) {
                 if cfg.active {
                     out.push_back(cfg);
@@ -2287,8 +2247,11 @@ impl AlertRegistry {
         let start = offset.min(len);
         // saturating_add: a huge offset must not overflow the end bound (#265).
         let end = offset.saturating_add(effective_limit).min(len);
-        for i in start..end {
-            let id = ids.get(i).unwrap();
+        for id in ids
+            .iter()
+            .skip(start as usize)
+            .take(end.saturating_sub(start) as usize)
+        {
             if let Some(cfg) = env.storage().persistent().get(&DataKey::Alert(id)) {
                 out.push_back(cfg);
             }

@@ -11,6 +11,11 @@ use alert_registry::{AlertRegistry, AlertRegistryClient};
 use soroban_sdk::{Address, Env, String};
 use watcher_registry::{WatcherRegistry, WatcherRegistryClient};
 
+// Shared counter management used by both contracts (#661). Re-exported here
+// so the test suites can exercise the trait through `test_utils::CounterStore`
+// instead of depending on the `txwatch-shared` crate path directly.
+pub use txwatch_shared::CounterStore;
+
 // ── String helpers ────────────────────────────────────────────────────────────
 
 /// Wrap a `&str` literal into a Soroban [`String`].

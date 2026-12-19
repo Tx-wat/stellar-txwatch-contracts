@@ -1,13 +1,20 @@
-//! Behavioural tests for the alert validation helpers (#430).
+//! Tests for the alert validation helpers (#430, #659).
 //!
-//! These go through the public entry points so they hold before and after the
-//! helpers move into `validation.rs`. Each boundary is checked on both sides.
+//! The `validation::` module tests call the extracted helpers directly, so
+//! they hold even if the entrypoints change; the behavioural tests below each
+//! boundary go through the public entrypoints as well. Each boundary is
+//! checked on both sides.
 
 #![cfg(test)]
 
 use soroban_sdk::{testutils::Address as _, vec, Address, Env, String, Vec};
 
+use crate::validation::{
+    validate_label, validate_rule, validate_rules, validate_tags, validate_webhook_hash,
+    MAX_LABEL_BYTES, MAX_RULES,
+};
 use crate::{AlertRegistry, AlertRegistryClient, ContractError, MAX_TAGS, MAX_TAG_BYTES};
+
 
 fn setup() -> (Env, AlertRegistryClient<'static>) {
     let env = Env::default();
@@ -151,3 +158,118 @@ fn invalid_webhook_hash_length_is_rejected() {
     );
     assert_eq!(res, Err(Ok(ContractError::InvalidWebhookHash)));
 }
+
+// ── Unit tests against the extracted `validation` module (#659) ────────────────
+
+fn bytes(env: &Env, ch: u8, n: usize) -> String {
+    let buf = [ch; 256];
+    String::from_bytes(env, &buf[..n])
+}
+
+#[test]
+fn validate_label_accepts_the_boundary_and_rejects_one_over() {
+    let env = Env::default();
+    assert_eq!(validate_label(&bytes(&env, b'a', MAX_LABEL_BYTES as usize)), Ok(()));
+    assert_eq!(
+        validate_label(&bytes(&env, b'a', MAX_LABEL_BYTES as usize + 1)),
+        Err(ContractError::LabelTooLong)
+    );
+}
+
+#[test]
+fn validate_webhook_hash_requires_exactly_64_characters() {
+    let env = Env::default();
+    assert_eq!(validate_webhook_hash(&bytes(&env, b'f', 64)), Ok(()));
+    assert_eq!(
+        validate_webhook_hash(&bytes(&env, b'f', 63)),
+        Err(ContractError::InvalidWebhookHash)
+    );
+    assert_eq!(
+        validate_webhook_hash(&bytes(&env, b'f', 65)),
+        Err(ContractError::InvalidWebhookHash)
+    );
+}
+
+#[test]
+fn validate_rules_rejects_empty_and_over_limit_lists() {
+    let env = Env::default();
+    let empty: Vec<String> = vec![&env];
+    assert_eq!(validate_rules(&env, &empty), Err(ContractError::EmptyRules));
+
+    let mut too_many: Vec<String> = vec![&env];
+    for _ in 0..(MAX_RULES + 1) {
+        too_many.push_back(String::from_str(&env, "rule:mint"));
+    }
+    assert_eq!(
+        validate_rules(&env, &too_many),
+        Err(ContractError::TooManyRules)
+    );
+}
+
+#[test]
+fn validate_rules_rejects_duplicates_and_unknown_descriptors() {
+    let env = Env::default();
+    let duplicated = vec![
+        &env,
+        String::from_str(&env, "rule:transfer"),
+        String::from_str(&env, "rule:transfer"),
+    ];
+    assert_eq!(
+        validate_rules(&env, &duplicated),
+        Err(ContractError::DuplicateRule)
+    );
+
+    let unknown = vec![&env, String::from_str(&env, "rule:bogus")];
+    assert_eq!(
+        validate_rules(&env, &unknown),
+        Err(ContractError::InvalidRuleDescriptor)
+    );
+    // The single-descriptor check is also reachable on its own.
+    assert_eq!(
+        validate_rule(&env, &String::from_str(&env, "rule:bogus")),
+        Err(ContractError::InvalidRuleDescriptor)
+    );
+}
+
+#[test]
+fn validate_rules_accepts_every_known_descriptor_without_duplicates() {
+    let env = Env::default();
+    let rules = vec![
+        &env,
+        String::from_str(&env, "rule:transfer"),
+        String::from_str(&env, "rule:mint"),
+        String::from_str(&env, "rule:invoke"),
+        String::from_str(&env, "rule:all"),
+    ];
+    assert_eq!(validate_rules(&env, &rules), Ok(()));
+}
+
+#[test]
+fn validate_tags_enforces_count_and_length_boundaries() {
+    let env = Env::default();
+    assert_eq!(validate_tags(&None), Ok(()));
+
+    let mut at_limit: Vec<String> = vec![&env];
+    for _ in 0..MAX_TAGS {
+        at_limit.push_back(String::from_str(&env, "t"));
+    }
+    assert_eq!(validate_tags(&Some(at_limit.clone())), Ok(()));
+
+    at_limit.push_back(String::from_str(&env, "t"));
+    assert_eq!(
+        validate_tags(&Some(at_limit)),
+        Err(ContractError::TooManyTags)
+    );
+
+    let max_len = bytes(&env, b'g', MAX_TAG_BYTES as usize);
+    assert_eq!(
+        validate_tags(&Some(vec![&env, max_len.clone()])),
+        Ok(())
+    );
+    let too_long = bytes(&env, b'g', MAX_TAG_BYTES as usize + 1);
+    assert_eq!(
+        validate_tags(&Some(vec![&env, too_long])),
+        Err(ContractError::TagTooLong)
+    );
+}
+

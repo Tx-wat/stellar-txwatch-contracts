@@ -705,3 +705,27 @@ Sets `active = false` on every alert owned by `caller` and returns how many were
 **Errors:** the function panics (instead of returning an error) if the contract is paused.
 
 **Events:** none emitted by this function.
+
+## Internal layout
+
+Two refactors keep the contract's internals in one place each:
+
+- **Validation (`src/validation.rs`, #659).** All input validation lives in a
+  dedicated module: `validate_label`, `validate_webhook_hash`, `validate_rules`,
+  `validate_rule` and `validate_tags`. Every entrypoint that accepts caller
+  input (`register_alert`, `batch_register_alerts`, `update_alert`,
+  `update_webhook`, `propose_webhook`, `update_label`, `update_tags` and the
+  dry-run `validate_alert_input`) calls those functions instead of re-implement
+  the checks. The module never touches storage, so it is unit-testable in
+  isolation (`src/validation_module_tests.rs`).
+- **Counter management (`contracts/shared`, #661).** The monotonic alert-ID
+  counter that backs `get_alert_count` is managed through the shared
+  `CounterStore` trait implemented for `AlertRegistry`. The watcher registry
+  implements the same trait for its live watcher count, so both contracts
+  share one read/increment/decrement/reset implementation and differ only in
+  their storage key, error type and TTL policy.
+- **Index scans (#660).** Owner/contract index and rule searches iterate
+  `Vec::iter()` chains (`skip`/`take` for pagination) instead of
+  `for i in 0..vec.len()` positional indexing. Soroban SDK `Vec::iter()` is
+  available in the contract's `no_std` target and yields owned values, so no
+  allocator is needed for the conversion.

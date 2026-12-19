@@ -13,6 +13,7 @@ watcher-gating = ["watcher-registry"]
 [dependencies]
 soroban-sdk = { workspace = true }
 watcher-registry = { path = "../watcher-registry", optional = true }
+txwatch-shared = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

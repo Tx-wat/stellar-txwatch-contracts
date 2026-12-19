@@ -4,11 +4,13 @@ members = [
     "contracts/watcher-registry",
     "contracts/integration-tests",
     "contracts/test-utils",
+    "contracts/shared",
 ]
 resolver = "2"
 
 [workspace.dependencies]
 soroban-sdk = { version = "23.0.0" }
+txwatch-shared = { path = "contracts/shared" }
 
 [workspace.lints.clippy]
 all = "warn"

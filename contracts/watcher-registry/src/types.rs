@@ -1,3 +1,9 @@
+//! Types for the watcher registry contract.
+//!
+//! `ContractError`, `DataKey` and `WatcherInfo` are declared once here and
+//! re-exported from the crate root so the contract code, its bindings and the
+//! test suites all reference a single definition.
+
 use soroban_sdk::{contracterror, contracttype, Address, String};
 
 // ── Errors ────────────────────────────────────────────────────────────────────
@@ -23,6 +29,10 @@ pub enum ContractError {
     MultipleAdminsExist = 9,
     /// Returned when a watcher label exceeds `MAX_LABEL_BYTES`.
     LabelTooLong = 10,
+    /// Returned when `remove_admin` names an address that is not an admin.
+    NotAdmin = 11,
+    /// Returned when the watcher count counter would overflow.
+    CounterOverflow = 12,
 }
 
 // ── Records ───────────────────────────────────────────────────────────────────
@@ -33,11 +43,11 @@ pub enum ContractError {
 pub struct WatcherInfo {
     /// The watcher's address.
     pub address: Address,
-    /// Optional human-readable label (empty when none was supplied).
+    /// Human-readable label supplied at registration (empty when none).
     pub label: String,
     /// Ledger timestamp at which the watcher was registered.
     pub registered_at: u64,
-    /// Admin that registered the watcher.
+    /// Admin that performed the registration.
     pub registered_by: Address,
 }
 
@@ -51,7 +61,7 @@ pub enum DataKey {
     Admins,
     /// Stores the `Vec<Address>` of authorized watcher nodes.
     Watchers,
-    /// Stores the running count of authorized watchers.
+    /// Stores the running count of authorized watchers (#661).
     WatcherCount,
     /// Stores the paused flag (circuit breaker).
     Paused,
@@ -59,16 +69,4 @@ pub enum DataKey {
     Expiries,
     /// Stores the [`WatcherInfo`] record for a single watcher (persistent).
     WatcherInfo(Address),
-}
-
-// ── Data structures ──────────────────────────────────────────────────────────
-
-/// Information associated with a registered watcher.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WatcherInfo {
-    /// The watcher's address.
-    pub address: Address,
-    /// Ledger sequence at which the watcher's registration expires.
-    pub expiry: u32,
 }
