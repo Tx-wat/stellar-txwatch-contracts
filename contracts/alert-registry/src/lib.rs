@@ -105,6 +105,9 @@ pub const MAX_TAGS: u32 = 10;
 /// Maximum length in bytes of a single tag.
 pub const MAX_TAG_BYTES: u32 = 32;
 
+/// Maximum length in bytes of the free-form operator note field (#596).
+pub const MAX_NOTE_BYTES: u32 = 256;
+
 /// Storage key variants used to address persistent and instance entries.
 #[contracttype]
 pub enum DataKey {
@@ -174,6 +177,8 @@ pub enum ContractError {
     TooManyTags = 23,
     /// Returned when a tag exceeds `MAX_TAG_BYTES` bytes.
     TagTooLong = 24,
+    /// Returned when a note field exceeds [`MAX_NOTE_BYTES`] bytes (#596).
+    NoteToLong = 25,
 }
 
 // ── Data types ───────────────────────────────────────────────────────────────
@@ -222,6 +227,9 @@ pub struct AlertConfig {
     /// Optional free-form tags for client-side categorization (max 10 tags,
     /// each max 32 bytes). Opaque to the contract; not indexed on-chain.
     pub tags: Option<Vec<String>>,
+    /// Optional free-form operator annotation, e.g. a runbook link or ticket
+    /// number (max 256 bytes). Not indexed on-chain (#596).
+    pub note: Option<String>,
 }
 
 /// Input payload for a single alert in a `batch_register_alerts` call.
@@ -554,6 +562,7 @@ impl AlertRegistry {
             active: true,
             pending_webhook_hash: None,
             tags,
+            note: None,
         };
 
         write_persistent(&env, &DataKey::Alert(id), &config);
@@ -657,6 +666,7 @@ impl AlertRegistry {
                 active: true,
                 pending_webhook_hash: None,
                 tags: None,
+                note: None,
             };
             write_persistent(&env, &DataKey::Alert(id), &config);
             write_persistent(&env, &DataKey::AlertActive(id), &true);
@@ -1898,6 +1908,111 @@ impl AlertRegistry {
             active,
             inactive,
         }
+    }
+
+    /// Return the IDs of all inactive (non-removed) alerts owned by `owner` (#597).
+    ///
+    /// Useful for stale-alert cleanup dashboards that want to surface alerts
+    /// whose `active` flag is `false` without loading full configs or
+    /// filtering the entire owner index client-side.
+    ///
+    /// IDs whose storage entry has expired or been removed are silently
+    /// skipped, so the result always reflects currently live entries.
+    ///
+    /// Read-only, no auth required.
+    pub fn get_inactive_alert_ids_for_owner(env: Env, owner: Address) -> Vec<u64> {
+        let ids = Self::owner_index(&env, &owner);
+        let mut out: Vec<u64> = Vec::new(&env);
+        for i in 0..ids.len() {
+            let id = ids.get(i).unwrap();
+            if let Some(active) = env
+                .storage()
+                .persistent()
+                .get::<DataKey, bool>(&DataKey::AlertActive(id))
+            {
+                if !active {
+                    out.push_back(id);
+                }
+            }
+        }
+        out
+    }
+
+    /// Return the alert ID that the **next** `register_alert` call would assign,
+    /// without modifying any state (#595).
+    ///
+    /// Client UIs can call this in simulation mode to show the user their
+    /// upcoming alert ID before they sign a transaction. The value is simply
+    /// the current `NextId` counter, which `register_alert` reads and then
+    /// increments.
+    ///
+    /// Because this function never writes to storage it is safe to call in a
+    /// simulation context (the Soroban preflight) — no fee is charged for a
+    /// read-only simulation.
+    ///
+    /// Read-only, no auth required.
+    #[must_use]
+    pub fn simulate_register_alert(env: Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&DataKey::NextId)
+            .unwrap_or(0u64)
+    }
+
+    /// Update the free-form operator note of an existing alert (#596).
+    ///
+    /// Pass `Some(note)` to set or replace the note; pass `None` to clear it.
+    /// The note must not exceed [`MAX_NOTE_BYTES`] bytes.
+    ///
+    /// Unlike `update_alert`, this call does not require the owner to resend
+    /// rules or any other fields — only the `note` field is changed.
+    ///
+    /// # Auth
+    /// Requires a valid Stellar auth signature from `caller`, who must be the
+    /// original owner of the alert.
+    ///
+    /// # Errors
+    /// [`ContractError::ContractPaused`] while paused,
+    /// [`ContractError::AlertNotFound`] if the alert does not exist,
+    /// [`ContractError::Unauthorized`] if `caller` is not the owner,
+    /// [`ContractError::NoteToLong`] if the note exceeds [`MAX_NOTE_BYTES`] bytes.
+    ///
+    /// # Events
+    /// Emits `(Symbol("alert"), Symbol("note"))` with data `(config_id, caller)`.
+    pub fn set_alert_note(
+        env: Env,
+        caller: Address,
+        config_id: u64,
+        note: Option<String>,
+    ) -> Result<(), ContractError> {
+        caller.require_auth();
+        Self::assert_not_paused(&env)?;
+
+        if let Some(ref n) = note {
+            if n.len() > MAX_NOTE_BYTES {
+                return Err(ContractError::NoteToLong);
+            }
+        }
+
+        let mut config: AlertConfig = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Alert(config_id))
+            .ok_or(ContractError::AlertNotFound)?;
+
+        Self::assert_owner(&config, &caller)?;
+
+        config.note = note;
+        config.updated_at = env.ledger().timestamp();
+
+        write_persistent(&env, &DataKey::Alert(config_id), &config);
+
+        env.events().publish(
+            (symbol_short!("alert"), symbol_short!("note")),
+            (config_id, caller),
+        );
+
+        Ok(())
     }
 
     // ── Internal helpers ─────────────────────────────────────────────────────

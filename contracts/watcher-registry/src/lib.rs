@@ -1,10 +1,14 @@
 #![no_std]
 #![warn(clippy::pedantic)]
 use soroban_sdk::{
-    contract, contractimpl, contracttype, contracterror, symbol_short, vec, Address, Env, Symbol, Vec,
+    contract, contractimpl, contracttype, contracterror, symbol_short, vec, Address, Bytes, Env, String, Symbol, Vec,
 };
 
 mod guards;
+mod storage;
+mod types;
+
+use types::WatcherInfo;
 
 /// Number of ledgers to extend instance storage TTL by on each access.
 /// At ~5s per ledger this is roughly 30 days.
@@ -63,6 +67,8 @@ pub enum DataKey {
     Admins,
     /// Stores the `Vec<Address>` of authorized watcher nodes.
     Watchers,
+    /// Stores the [`WatcherInfo`] record for a single watcher (persistent).
+    WatcherInfoRec(Address),
 }
 
 // ── Contract ─────────────────────────────────────────────────────────────────
@@ -732,6 +738,50 @@ impl WatcherRegistry {
     #[must_use]
     pub fn get_watcher_count(env: Env) -> u32 {
         storage::load_watcher_count(&env)
+    }
+
+    /// Count registered watchers whose label starts with `prefix` (#594).
+    ///
+    /// Organisations use label prefixes (e.g. `prod-`, `staging-`) to group
+    /// watcher nodes. This query returns the number of registered watchers that
+    /// have a label beginning with `prefix`, enabling label-based capacity
+    /// planning without loading and deserialising every [`WatcherInfo`] on the
+    /// client.
+    ///
+    /// Watchers with no label (registered without `register_watcher_with_label`)
+    /// are never counted. An empty `prefix` matches every labelled watcher.
+    ///
+    /// Read-only, no auth required.
+    #[must_use]
+    pub fn get_watcher_count_by_label_prefix(env: Env, prefix: String) -> u32 {
+        let watchers = Self::load_watchers(&env);
+        let prefix_bytes: Bytes = prefix.into();
+        let prefix_len = prefix_bytes.len();
+        let mut count: u32 = 0;
+        for i in 0..watchers.len() {
+            let watcher = watchers.get(i).unwrap();
+            let key = DataKey::WatcherInfoRec(watcher);
+            if let Some(info) = env
+                .storage()
+                .persistent()
+                .get::<DataKey, WatcherInfo>(&key)
+            {
+                let label_bytes: Bytes = info.label.into();
+                if label_bytes.len() >= prefix_len {
+                    let mut matches = true;
+                    for j in 0..prefix_len {
+                        if label_bytes.get(j).unwrap() != prefix_bytes.get(j).unwrap() {
+                            matches = false;
+                            break;
+                        }
+                    }
+                    if matches {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        count
     }
 
     // ── Internal helpers ─────────────────────────────────────────────────────
