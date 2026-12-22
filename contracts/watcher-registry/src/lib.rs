@@ -107,7 +107,7 @@ impl WatcherRegistry {
     /// # Errors
     /// [`ContractError::NotInitialized`] before `initialize`;
     /// [`ContractError::Unauthorized`] when `caller` is not an admin;
-    /// [`ContractError::ContractPaused`] while paused.
+    /// Admin management works even while the registry is paused (#571).
     ///
     /// # Events
     /// Emits `(Symbol("admin"), Symbol("add"))` with data `(caller, new_admin)`.
@@ -118,7 +118,9 @@ impl WatcherRegistry {
     ) -> Result<(), ContractError> {
         caller.require_auth();
         guards::assert_admin(&env, &caller)?;
-        guards::assert_not_paused(&env)?;
+        // Admin set mutations intentionally bypass the paused gate (#571) so
+        // incidents can be remediated without unpausing first.
+
 
         let mut admins = storage::load_admins(&env);
         if admins.contains(&new_admin) {
@@ -161,7 +163,9 @@ impl WatcherRegistry {
     ) -> Result<(), ContractError> {
         caller.require_auth();
         guards::assert_admin(&env, &caller)?;
-        guards::assert_not_paused(&env)?;
+        // Admin set mutations intentionally bypass the paused gate (#571) so
+        // incidents can be remediated without unpausing first.
+
 
         let admins = storage::load_admins(&env);
         if !admins.contains(&target_admin) {
@@ -2037,3 +2041,6 @@ mod tests {
         assert_eq!(client.get_watcher_count(), 2);
     }
 }
+
+#[cfg(test)]
+mod admin_paused_tests;
