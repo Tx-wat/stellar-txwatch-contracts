@@ -408,6 +408,10 @@ impl AlertRegistry {
             return Err(ContractError::AlreadyInitialized);
         }
         Self::set_admins(&env, &vec![&env, admin.clone()]);
+        // #572: seed the monotonic NextId counter explicitly so `get_alert_count`
+        // reads an initialized key (0) on a no-write deploy and the first alert
+        // gets ID 0 — 0 is a valid ID, not an uninitialized sentinel.
+        env.storage().instance().set(&DataKey::NextId, &0u64);
         // Emit the admin.init event on first initialisation only (#246).
         env.events().publish((symbol_short!("admin"), symbol_short!("init")), admin);
         Self::record_admin_action(&env);
@@ -2349,6 +2353,9 @@ impl AlertRegistry {
     }
 
     /// Get the total number of alerts ever registered.
+    ///
+    /// `NextId` is seeded to `0` in `initialize`; ID `0` is a valid alert ID
+    /// and a missing key also reads as `0` for compatibility (#572).
     ///
     /// This is a **monotonic counter** — it only increases and is never
     /// decremented when alerts are removed. Use [`get_active_alert_count`]
@@ -5737,3 +5744,6 @@ mod tests {
         assert_eq!(c.get_alerts_by_owner(&owner, &owner).len(), 1);
     }
 }
+
+#[cfg(test)]
+mod counter_init_tests;
