@@ -5737,3 +5737,6 @@ mod tests {
         assert_eq!(c.get_alerts_by_owner(&owner, &owner).len(), 1);
     }
 }
+
+#[cfg(test)]
+mod update_webhook_event_tests;
