@@ -2958,6 +2958,11 @@ impl AlertRegistry {
         caller: &Address,
         removal: Removal,
     ) {
+        // #573: defence-in-depth — explicitly clear any pending webhook hash
+        // before deleting the config so a stale rotation cannot survive removal
+        // (and alert IDs are never reused because NextId is monotonic).
+        let mut cleaned = config.clone();
+        cleaned.pending_webhook_hash = None;
         env.storage()
             .persistent()
             .remove(&DataKey::Alert(config_id));
